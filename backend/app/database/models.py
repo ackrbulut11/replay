@@ -162,6 +162,11 @@ class StrategyEvaluation(Base):
     request = Column(JSON, nullable=True)
     # Sinyaller dahil tam sonuç.
     result = Column(JSON, nullable=False)
+    # Sonucu üreten girdilerin (strateji, istek, veri içeriği, motor sürümü)
+    # özeti. Aynı test aynı veriyle tekrar çalışırsa `result` yeniden
+    # hesaplanmadan döner (bkz. engines/evaluation_cache.py). Eski satırlarda
+    # boştur: onlar ilk tekrar çalıştırmada bir kez yeniden hesaplanır.
+    fingerprint = Column(String(64), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
 
     user = relationship("User", back_populates="strategy_evaluations")

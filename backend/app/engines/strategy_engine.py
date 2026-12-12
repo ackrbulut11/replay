@@ -330,12 +330,17 @@ class StrategyEngine:
         request: dict,
         result: dict,
         created_at: datetime | None = None,
+        fingerprint: str | None = None,
     ) -> dict:
         """
         Tekli test sonucunu kaydeder.
 
         Aynı strateji/sağlayıcı/parite/zaman dilimi için kayıt varsa üzerine
         yazılır — geçmişte her kombinasyondan yalnızca en güncel test durur.
+
+        `fingerprint` sonucu üreten girdilerin özetidir (bkz.
+        engines/evaluation_cache.py); verilmezse (ör. geçmiş içe aktarımı)
+        kayıt hiçbir zaman yeniden kullanılmaz.
         """
         symbol = str(request.get("symbol", "")).upper()
         provider = str(request.get("provider", "")).lower()
@@ -370,6 +375,7 @@ class StrategyEngine:
         row.total_pnl_percent = result.get("total_pnl_percent", 0.0)
         row.request = request
         row.result = result
+        row.fingerprint = fingerprint
         row.created_at = created_at or datetime.utcnow()
 
         db.commit()
@@ -377,6 +383,41 @@ class StrategyEngine:
 
         self._prune_evaluations(db, user_id)
         return self._evaluation_to_dict(row)
+
+    def find_reusable_evaluation(
+        self,
+        db: Session,
+        user_id: str,
+        strategy_id: str,
+        provider: str,
+        symbol: str,
+        timeframe: str,
+        fingerprint: str,
+    ) -> dict | None:
+        """
+        Aynı girdilerle üretilmiş kayıtlı sonucu döndürür, yoksa None.
+
+        Sahiplik sorgunun içinde: yalnızca bu kullanıcının kaydına bakılır.
+        Anahtar alanlar `save_evaluation` ile AYNI biçimde normalize edilir;
+        aksi halde (ör. küçük harfli sembol) kayıt hiç bulunamazdı.
+        """
+        if not fingerprint:
+            return None
+        row = (
+            db.query(StrategyEvaluation)
+            .filter(
+                StrategyEvaluation.user_id == user_id,
+                StrategyEvaluation.strategy_id == strategy_id,
+                StrategyEvaluation.provider == str(provider).lower(),
+                StrategyEvaluation.symbol == str(symbol).upper(),
+                StrategyEvaluation.timeframe == str(timeframe),
+                StrategyEvaluation.fingerprint == fingerprint,
+            )
+            .first()
+        )
+        if row is None or not isinstance(row.result, dict):
+            return None
+        return row.result
 
     def _prune_evaluations(self, db: Session, user_id: str) -> None:
         """Kullanıcı başına saklanan test sayısını sınırlar (sınırsız birikmesin)."""

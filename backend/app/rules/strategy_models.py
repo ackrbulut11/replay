@@ -372,6 +372,9 @@ class EvaluateResponse(BaseModel):
     # (gerceklesmemis kar/zarar); yalnizca "strateji su an piyasada mi ve
     # ne durumda" sorusunu cevaplar. Bkz. StrategyEngine._open_position.
     open_position: Optional[Dict[str, Any]] = None
+    # True: ayni girdilerle (strateji, istek, veri icerigi) uretilmis kayitli
+    # sonuc yeniden hesaplanmadan donduruldu (bkz. engines/evaluation_cache.py).
+    from_cache: bool = False
 
 
 class IndicatorInfo(BaseModel):

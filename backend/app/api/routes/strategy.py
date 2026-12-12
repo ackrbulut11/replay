@@ -23,6 +23,7 @@ from app.auth.dependencies import get_current_user
 from app.data.loader import loader as shared_loader, lookback_start_for_bars
 from app.utils.time import utc_now
 from app.engines.scanner_engine import ScannerEngine
+from app.engines.evaluation_cache import compute_evaluation_fingerprint
 from app.engines.execution import PositionSizing
 from app.engines.strategy_engine import (
     MultiTimeframeDataError,
@@ -361,6 +362,33 @@ def evaluate_strategy(
     if limit_bars > 0 and len(df) > limit_bars:
         df = df.tail(limit_bars).reset_index(drop=True)
 
+    # Aynı test aynı veriyle daha önce koşulduysa kayıtlı sonucu kullan
+    # (bkz. engines/evaluation_cache.py). İz, veri YÜKLENDİKTEN sonra alınır:
+    # oluşmakta olan mum ya da sağlayıcı düzeltmesi veriyi değiştirdiyse iz de
+    # değişir ve sonuç yeniden hesaplanır. Bu adımın hatası testi bozmamalı.
+    request_payload = request.model_dump()
+    fingerprint: Optional[str] = None
+    cached_result: Optional[dict] = None
+    try:
+        fingerprint = compute_evaluation_fingerprint(strategy, request_payload, df, multi_tf_data)
+        cached_result = _engine.find_reusable_evaluation(
+            db,
+            user_id=current_user.id,
+            strategy_id=strategy["id"],
+            provider=request.provider,
+            symbol=request.symbol,
+            timeframe=request.timeframe,
+            fingerprint=fingerprint,
+        )
+    except Exception:
+        logger.warning("Test sonucu önbelleği okunamadı", exc_info=True)
+        cached_result = None
+
+    if cached_result is not None:
+        return _evaluate_response(cached_result, request, from_cache=True, db=db,
+                                  user_id=current_user.id, strategy=strategy,
+                                  request_payload=request_payload, fingerprint=fingerprint)
+
     # Değerlendir
     try:
         result = _engine.evaluate(
@@ -383,16 +411,39 @@ def evaluate_strategy(
             detail="Strateji değerlendirilemedi. Lütfen tekrar deneyin.",
         ) from exc
 
+    return _evaluate_response(result, request, from_cache=False, db=db,
+                              user_id=current_user.id, strategy=strategy,
+                              request_payload=request_payload, fingerprint=fingerprint)
+
+
+def _evaluate_response(
+    result: dict,
+    request: EvaluateRequest,
+    *,
+    from_cache: bool,
+    db: Session,
+    user_id: str,
+    strategy: dict,
+    request_payload: dict,
+    fingerprint: Optional[str],
+) -> EvaluateResponse:
+    """
+    Sonucu geçmişe yazar ve yanıta çevirir.
+
+    Önbellekten dönen sonuç da yeniden yazılır: geçmiş listesinde en üste
+    çıkar ("az önce çalıştırdım") — yeni hesaplanmış bir testten farkı yok.
+    """
     # Sonucu tekli test geçmişine kaydet (toplu tarama da aynı şekilde davranır).
     # Geçmiş kaydı başarısız olsa bile değerlendirme sonucu döndürülmeli.
     try:
         _engine.save_evaluation(
             db=db,
-            user_id=current_user.id,
+            user_id=user_id,
             strategy_id=strategy["id"],
             strategy_name=strategy.get("name", ""),
-            request=request.model_dump(),
+            request=request_payload,
             result=result,
+            fingerprint=fingerprint,
         )
     except Exception as e:
         db.rollback()
@@ -428,6 +479,7 @@ def evaluate_strategy(
         buy_and_hold=result.get("buy_and_hold"),
         outperformance_pct=result.get("outperformance_pct"),
         open_position=result.get("open_position"),
+        from_cache=from_cache,
     )
 
 

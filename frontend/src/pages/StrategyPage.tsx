@@ -698,6 +698,18 @@ export default function StrategyPage({
                           Grafikte göster
                         </button>
                       )}
+
+                      {/* Aynı test aynı veriyle daha önce koşulduysa sunucu
+                          kayıtlı sonucu döndürür (backend evaluation_cache). */}
+                      {showEvalPanel && evaluateResult?.from_cache && (
+                        <span
+                          data-testid="eval-from-cache"
+                          title="Strateji, ayarlar ve veri son testten beri değişmediği için kayıtlı sonuç gösteriliyor."
+                          className="text-2xs text-content-faint"
+                        >
+                          Önbellekten · veri değişmedi
+                        </span>
+                      )}
                     </div>
 
                     {/* Hata */}

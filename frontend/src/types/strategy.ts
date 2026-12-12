@@ -279,6 +279,11 @@ export interface EvaluateResponse {
    * al-tut benzeri bir stratejinin aksi halde "0 işlem, %0 getiri" görünmesi.
    */
   open_position?: OpenPositionInfo | null;
+  /**
+   * Sunucu bu sonucu yeniden hesaplamadan, aynı girdilerle (strateji, istek,
+   * veri içeriği) daha önce üretilmiş kayıttan döndürdü.
+   */
+  from_cache?: boolean;
 }
 
 export interface OpenPositionInfo {

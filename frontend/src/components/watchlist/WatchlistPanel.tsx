@@ -383,9 +383,11 @@ export default function WatchlistPanel({
       </div>
 
       {/* Panel Top Header */}
-      <div className="pl-2 pr-3 py-3 border-b border-line flex items-center justify-between bg-canvas">
+      {/* `relative` başlıkta: liste menüsü butona değil başlık satırına göre
+          konumlanır ve panelin iç genişliğini kullanır (bkz. aşağıdaki menü). */}
+      <div className="relative pl-2 pr-3 py-3 border-b border-line flex items-center justify-between bg-canvas">
         {/* Watchlist Name Dropdown Selector */}
-        <div className="relative">
+        <div>
           <button
             onClick={() => setIsListDropdownOpen(!isListDropdownOpen)}
             className="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-white/[0.03] border border-line hover:border-accent-500/40 text-xs font-medium text-content-strong transition-all select-none"
@@ -400,10 +402,15 @@ export default function WatchlistPanel({
             <ChevronDown className="w-3.5 h-3.5 text-content-muted" />
           </button>
 
-          {/* List Selector Dropdown */}
+          {/* List Selector Dropdown.
+              Genişlik paneli izler: başlığın iç kenarlarına (pl-2 / pr-3)
+              sabitlenir. Eskiden sabit 240 px'ti ve butona göre konumlanıyordu;
+              panel daraltılınca sağ tarafı (liste adları ve sayılar) pencerenin
+              dışına taşıp görünmüyordu. */}
           {isListDropdownOpen && (
             <div
-              className="absolute top-9 left-0 w-60 bg-surface-raised border border-line rounded-xl shadow-2xl p-1.5 z-50 space-y-0.5 animate-fadeIn"
+              data-testid="watchlist-list-menu"
+              className="absolute top-[calc(100%-0.25rem)] left-2 right-3 bg-surface-raised border border-line rounded-xl shadow-2xl p-1.5 z-50 space-y-0.5 animate-fadeIn"
               onMouseLeave={() => setIsListDropdownOpen(false)}
             >
               <div className="text-2xs text-content-faint font-medium px-2.5 py-1 select-none">

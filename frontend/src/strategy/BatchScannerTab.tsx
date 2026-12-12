@@ -21,7 +21,12 @@ import {
   AlertCircle,
   GripHorizontal,
 } from 'lucide-react';
-import type { Strategy, BatchEvaluateResultItem, ScanHistoryItem } from '../types/strategy';
+import type {
+  Strategy,
+  BatchEvaluateResultItem,
+  ScanHistoryItem,
+  SingleEvaluationLogItem,
+} from '../types/strategy';
 import { strategyApi } from '../services/strategyApi';
 import { useWatchlistStore } from '../store/watchlistStore';
 import { errorMessage } from '../utils/errors';
@@ -176,6 +181,17 @@ function withProvider(items: BatchEvaluateResultItem[], provider: string): Displ
   return items.map((item) => ({ ...item, provider }));
 }
 
+// Verilen sağlayıcı + zaman dilimi için tamamlanmış en yeni kayıtlı tarama
+function latestScanFor(
+  scans: ScanHistoryItem[],
+  provider: string,
+  timeframe: string
+): ScanHistoryItem | undefined {
+  return scans
+    .filter((s) => s.status !== 'running' && s.provider === provider && s.timeframe === timeframe)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+}
+
 export default function BatchScannerTab({
   strategy,
   onSelectSymbolAndShowChart,
@@ -217,6 +233,8 @@ export default function BatchScannerTab({
   const [latestScanTime, setLatestScanTime] = useState<string | null>(null);
   const [historyList, setHistoryList] = useState<ScanHistoryItem[]>([]);
   const [selectedScanId, setSelectedScanId] = useState<string>('');
+  // Bu stratejinin tekli test kayıtları — çoklu tarama verisi yokken bilgi olarak gösterilir
+  const [singleEvaluations, setSingleEvaluations] = useState<SingleEvaluationLogItem[]>([]);
   const pollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeScanIdRef = useRef<string | null>(null);
 
@@ -282,8 +300,33 @@ export default function BatchScannerTab({
     window.addEventListener('mouseup', onMouseUp);
   };
 
+  // Grup veya zaman dilimi değişince ekrandaki sonuç artık o seçime ait değildir:
+  // seçime uyan kayıtlı tarama varsa onu göster, yoksa tabloyu boşalt. Tarama
+  // sürerken canlı sonuçlara dokunulmaz.
+  const showSavedScanFor = (groupId: string, tf: string) => {
+    if (isScanning) return;
+    const group = allGroups.find((g) => g.id === groupId);
+    const match = group && !group.entries ? latestScanFor(historyList, group.provider, tf) : undefined;
+    setScanError(null);
+    if (match) {
+      setSelectedScanId(match.scan_id);
+      setResults(withProvider(match.results, match.provider));
+      setLatestScanTime(match.created_at);
+    } else {
+      setSelectedScanId('');
+      setResults([]);
+      setLatestScanTime(null);
+    }
+  };
+
   const handleGroupChange = (groupId: string) => {
     setSelectedGroup(groupId);
+    showSavedScanFor(groupId, timeframe);
+  };
+
+  const handleTimeframeChange = (tf: string) => {
+    setTimeframe(tf);
+    showSavedScanFor(selectedGroup, tf);
   };
 
   // Tarama backend'de arka planda çalışır; frontend yalnızca kalıcı scan_id
@@ -340,6 +383,10 @@ export default function BatchScannerTab({
           setLatestScanTime(data.latest.created_at);
           setTimeframe(data.latest.timeframe || '1d');
           setSelectedScanId(data.latest.scan_id);
+          // Sembol Grubu seçicisi de gösterilen taramanın piyasasını yansıtsın
+          const latestProvider = data.latest.provider || 'binance';
+          const matchingGroup = PRESET_GROUPS.find((g) => g.provider === latestProvider);
+          if (matchingGroup) setSelectedGroup(matchingGroup.id);
 
           // Sayfa, tarama hâlâ arka planda devam ederken yenilenmiş olabilir; kaldığı yerden takibe devam et
           if (data.latest.status === 'running') {
@@ -356,7 +403,23 @@ export default function BatchScannerTab({
         console.error('Kayıtlı tarama yüklenemedi:', err);
       }
     }
+    // Tekli test kayıtları yalnızca bilgi amaçlı; alınamazsa sessizce geçilir
+    async function loadSingleEvaluations() {
+      try {
+        const all = await strategyApi.getEvaluationHistory();
+        if (isMounted) {
+          setSingleEvaluations(
+            all
+              .filter((e) => e.strategy_id === strategy.id)
+              .sort((a, b) => b.executed_at.localeCompare(a.executed_at))
+          );
+        }
+      } catch (err) {
+        console.error('Tekli test kayıtları yüklenemedi:', err);
+      }
+    }
     loadScans();
+    loadSingleEvaluations();
     return () => {
       isMounted = false;
     };
@@ -364,6 +427,8 @@ export default function BatchScannerTab({
 
   useEffect(() => {
     return () => {
+      // Bileşen kapanınca (ör. başka stratejiye geçilince) takip de dursun
+      activeScanIdRef.current = null;
       if (pollTimeoutRef.current) clearTimeout(pollTimeoutRef.current);
     };
   }, []);
@@ -650,7 +715,7 @@ export default function BatchScannerTab({
               </label>
               <select
                 value={timeframe}
-                onChange={(e) => setTimeframe(e.target.value)}
+                onChange={(e) => handleTimeframeChange(e.target.value)}
                 className="w-full bg-canvas border border-line-strong text-content text-xs rounded-xl px-3 py-2 outline-none focus:border-accent-500 transition-colors"
               >
                 <option value="15m">15 Dakika (15m)</option>
@@ -882,10 +947,54 @@ export default function BatchScannerTab({
             <tbody className="divide-y divide-line/60 text-xs">
               {processedResults.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-content-faint italic">
-                    {results.length === 0
-                      ? 'Henüz bir tarama yapmadınız. "Taramayı Başlat" butonuna tıklayarak fırsatları listeleyin.'
-                      : 'Arama ve filtrenize uygun sembol bulunamadı.'}
+                  <td colSpan={6} className="py-8 px-4 text-center text-content-faint">
+                    {results.length > 0 ? (
+                      <span className="italic">Arama ve filtrenize uygun sembol bulunamadı.</span>
+                    ) : isScanning ? (
+                      <span className="italic">Tarama sürüyor, sonuçlar geldikçe burada listelenecek…</span>
+                    ) : (
+                      <div className="space-y-3">
+                        <p className="text-content-muted">
+                          {historyList.some((s) => s.status !== 'running')
+                            ? 'Seçili sembol grubu ve zaman dilimi için bu stratejinin çoklu tarama verisi bulunmuyor.'
+                            : 'Bu strateji için henüz çoklu tarama yapılmadı.'}{' '}
+                          "Taramayı Başlat" ile tarayabilirsiniz.
+                        </p>
+                        {singleEvaluations.length > 0 && (
+                          <div className="mx-auto max-w-md text-left bg-canvas border border-line rounded-xl p-3">
+                            <p className="text-2xs font-medium text-content-muted mb-2">
+                              Bu stratejinin tekli test kayıtları ({singleEvaluations.length}) — ayrıntılar
+                              "Kurallar & test" sekmesinde
+                            </p>
+                            <ul className="space-y-1 font-mono">
+                              {singleEvaluations.slice(0, 8).map((e) => (
+                                <li key={e.id} className="flex items-center justify-between gap-3">
+                                  <span className="text-content">
+                                    {e.symbol}{' '}
+                                    <span className="text-content-faint">
+                                      {e.provider} · {e.timeframe}
+                                    </span>
+                                  </span>
+                                  <span className="text-content-muted">{e.total_trades} işlem</span>
+                                  <span
+                                    className={
+                                      e.total_pnl_percent > 0
+                                        ? 'text-profit-400'
+                                        : e.total_pnl_percent < 0
+                                        ? 'text-loss-400'
+                                        : 'text-content-muted'
+                                    }
+                                  >
+                                    {e.total_pnl_percent > 0 ? '+' : ''}
+                                    {e.total_pnl_percent.toFixed(2)}%
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </td>
                 </tr>
               ) : (

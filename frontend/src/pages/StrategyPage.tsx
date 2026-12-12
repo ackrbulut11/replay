@@ -489,6 +489,9 @@ export default function StrategyPage({
                     }
                   >
                     <BatchScannerTab
+                      // Strateji değişince bileşen sıfırdan kurulur: aksi halde yeni
+                      // stratejinin kayıtlı taraması yoksa öncekinin sonuçları ekranda kalıyordu.
+                      key={activeStrategy.id}
                       strategy={activeStrategy}
                       onSelectSymbolAndShowChart={(sym, prov, tf, limitBars) => {
                         handleNavigateToChartWithSymbol(sym, prov, tf, { limitBars });

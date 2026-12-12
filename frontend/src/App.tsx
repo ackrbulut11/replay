@@ -20,6 +20,15 @@ import ErrorBoundary from './components/ErrorBoundary';
 import type { NavigationTab } from './components/Sidebar';
 import { useAuth } from './context/AuthContext';
 import { errorMessage, isAbortError } from './utils/errors';
+import {
+  chartCacheKey,
+  formatUtcDate,
+  formatUtcDateTime,
+  isCacheableRange,
+  mergeTail,
+  quickWindowDays,
+} from './utils/candleCache';
+import { getCandleCache } from './utils/candleCacheIdb';
 
 const CandleChart = lazy(() => import('./charts/CandleChart'));
 const StrategyPage = lazy(() => import('./pages/StrategyPage'));
@@ -48,20 +57,10 @@ interface CandleData {
   tf?: string;
 }
 
-// Grafik ilk açıldığında hemen gösterilecek "hızlı" pencere — kalan geçmiş veri
-// bu pencere yüklenip ekrana yazıldıktan sonra arkaplanda ayrıca çekilir.
-// Böylece kullanıcı yıllarca veri istese bile grafik önce hızlıca görünür/
-// işlem yapılabilir hale gelir.
-const QUICK_WINDOW_DAYS: Record<string, number> = {
-  '1m': 14,
-  '5m': 30,
-  '15m': 45,
-  '1h': 120,
-  '4h': 240,
-  '1d': 730,
-  '1w': 1825,
-  '1mo': 3650,
-};
+// Grafik ilk açıldığında hemen gösterilecek "hızlı" pencere (QUICK_WINDOW_DAYS)
+// utils/candleCache.ts'te: kalan geçmiş bu pencere ekrana yazıldıktan sonra
+// arkaplanda çekilir. Favori ön yüklemesi de aynı pencereyi kullandığı için
+// tek yerde duruyor.
 
 // Replay'de veri, konuma çapalı bir PENCERE olarak gelir (bkz. handleLoadChart).
 // O pencere ilk boyamayı hızlı tutmak için dardır; manuel backtest içinse konumun
@@ -271,6 +270,21 @@ function MainApp() {
     setChartData(data);
   }, []);
 
+  // Ekrandaki verinin ait olduğu önbellek anahtarı. Yalnızca canlı grafiğin
+  // varsayılan aralığı için dolu; replay penceresi ya da kullanıcının seçtiği
+  // özel aralık ekrandayken null'dır ve hiçbir şey önbelleğe yazılmaz.
+  // Arkaplan yanıtları yazmadan önce bunu kontrol eder: o arada başka bir
+  // sembole geçildiyse eski anahtara yeni sembolün mumları yazılmasın.
+  const chartCacheKeyRef = useRef<string | null>(null);
+
+  const persistChartToCache = useCallback(
+    (key: string, opts: { complete: boolean; historyFetchedAt?: number }) => {
+      if (chartCacheKeyRef.current !== key) return;
+      void getCandleCache().save(key, chartDataRef.current, opts);
+    },
+    []
+  );
+
   // Arkaplanda gelen daha eski mumları mevcut chartData'nın başına ekler.
   // Replay aktifse currentIndex/cutoffIndex, chartData içindeki index'lere
   // referans verdiğinden, başa eklenen mum sayısı kadar kaydırılır — aksi
@@ -319,6 +333,10 @@ function MainApp() {
     timeframe: string;
     olderEnd: string;
     userStart: string | null;
+    /** Doluysa derinleştirme bitince seri bu anahtarla "tam" olarak yazılır. */
+    cacheKey?: string | null;
+    /** Önbellekteki geçmişin ilk çekiliş anı korunur (bkz. historyFetchedAt). */
+    historyFetchedAt?: number;
   }) => {
     const controller = new AbortController();
     bgControllerRef.current = controller;
@@ -337,6 +355,12 @@ function MainApp() {
       .then((olderData) => {
         if (controller.signal.aborted) return;
         mergeOlderData(olderData);
+        if (params.cacheKey) {
+          persistChartToCache(params.cacheKey, {
+            complete: true,
+            historyFetchedAt: params.historyFetchedAt,
+          });
+        }
       })
       .catch((err: unknown) => {
         if (isAbortError(err)) return;
@@ -348,7 +372,7 @@ function MainApp() {
           bgControllerRef.current = null;
         }
       });
-  }, [mergeOlderData]);
+  }, [mergeOlderData, persistChartToCache]);
 
   // Replay penceresinin gerisini arkaplanda derinleştirir.
   //
@@ -455,6 +479,9 @@ function MainApp() {
     setLoading(true);
     setError(null);
     setNotice(null);
+    // Yeni yükleme başladı: ekrandaki veri (ne olursa olsun) artık önbelleğe
+    // yazılmamalı — anahtar ancak yeni veri ekrana verilince tekrar dolar.
+    chartCacheKeyRef.current = null;
 
     // ─── Replay: konuma çapalı pencere ──────────────────────────────────────
     // Replay sürerken tarih aralığıyla veri istemek maliyeti "konum ne kadar
@@ -533,7 +560,61 @@ function MainApp() {
 
     const userStart = start && start.trim() ? start : null;
     const endParam = end && end.trim() ? end : '';
-    const quickDays = QUICK_WINDOW_DAYS[timeframe] ?? 365;
+
+    // ─── Önbellek: önce kayıtlı seri, sonra yalnızca kuyruk ───────────────
+    // Bkz. utils/candleCache.ts. Yalnızca varsayılan aralık önbelleğe girer.
+    const cacheKey = isCacheableRange(start, end) ? chartCacheKey(provider, symbol, timeframe) : null;
+    if (cacheKey) {
+      const cached = await getCandleCache().getUsable(cacheKey, timeframe);
+      if (signal.aborted) return;
+      if (cached) {
+        applyChartData(cached.candles);
+        chartCacheKeyRef.current = cacheKey;
+        setLoading(false);
+
+        try {
+          // Son mum da yeniden istenir: önbelleğe yazıldığında hâlâ
+          // oluşuyor olabilirdi (mergeTail sunucunun kopyasını tercih eder).
+          const tail = await getRange({
+            provider,
+            symbol,
+            timeframe,
+            start: formatUtcDateTime(cached.newestTime),
+            end: '',
+            signal,
+          });
+          if (signal.aborted || chartCacheKeyRef.current !== cacheKey) return;
+          const merged = mergeTail(chartDataRef.current, tail);
+          if (merged !== chartDataRef.current) applyChartData(merged);
+          persistChartToCache(cacheKey, {
+            complete: cached.complete,
+            historyFetchedAt: cached.historyFetchedAt,
+          });
+        } catch (err: unknown) {
+          if (isAbortError(err) || signal.aborted) return;
+          // Grafik zaten önbellekteki veriyle ekranda; tam ekran hata yerine
+          // bilgilendirme şeridi yeterli.
+          console.error('Güncel mumlar alınamadı:', err);
+          setNotice('Güncel mumlar alınamadı; önbellekteki son veri gösteriliyor.');
+          return;
+        }
+
+        if (!cached.complete) {
+          loadOlderDataInBackground({
+            provider,
+            symbol,
+            timeframe,
+            olderEnd: formatUtcDate(cached.oldestTime),
+            userStart: null,
+            cacheKey,
+            historyFetchedAt: cached.historyFetchedAt,
+          });
+        }
+        return;
+      }
+    }
+
+    const quickDays = quickWindowDays(timeframe);
     const dayMs = 24 * 60 * 60 * 1000;
     const endDate = endParam ? new Date(endParam) : new Date();
     const quickStartDate = new Date(endDate.getTime() - quickDays * dayMs);
@@ -561,9 +642,21 @@ function MainApp() {
         applyChartData([]);
       } else {
         applyChartData(data);
-        // Grafik artık görünür/işlem yapılabilir durumda — kalan geçmiş veriyi
-        // arkaplanda çekmeye devam et (sıçrama olmadan başa eklenecek).
-        if (needsBackgroundExtend) {
+        if (cacheKey) {
+          chartCacheKeyRef.current = cacheKey;
+          const historyFetchedAt = Date.now();
+          // Hızlı pencere hemen yazılır (complete=false); derinleştirme
+          // bitince tam seri üzerine yazılır. Derinleştirme yarıda kalırsa
+          // sonraki açılış hızlı pencereyle başlar ve onu tamamlar.
+          persistChartToCache(cacheKey, { complete: !needsBackgroundExtend, historyFetchedAt });
+          if (needsBackgroundExtend) {
+            loadOlderDataInBackground({
+              provider, symbol, timeframe, olderEnd: quickStartStr, userStart, cacheKey, historyFetchedAt,
+            });
+          }
+        } else if (needsBackgroundExtend) {
+          // Grafik artık görünür/işlem yapılabilir durumda — kalan geçmiş veriyi
+          // arkaplanda çekmeye devam et (sıçrama olmadan başa eklenecek).
           loadOlderDataInBackground({ provider, symbol, timeframe, olderEnd: quickStartStr, userStart });
         }
       }
@@ -578,7 +671,7 @@ function MainApp() {
     } finally {
       if (!signal.aborted) setLoading(false);
     }
-  }, [provider, symbol, timeframe, start, end, isAuthenticated, applyChartData, cancelBackgroundLoad, loadOlderDataInBackground, loadOlderWindowInBackground]);
+  }, [provider, symbol, timeframe, start, end, isAuthenticated, applyChartData, cancelBackgroundLoad, loadOlderDataInBackground, loadOlderWindowInBackground, persistChartToCache]);
 
   // Girdiler değiştiğinde grafiği otomatik olarak yükle (sembol yazımı için debounce uygulandı).
   // AbortController: bir önceki (henüz tamamlanmamış) istek burada iptal edilir; aksi halde

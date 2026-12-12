@@ -172,6 +172,8 @@ Frontend session keys live in one place: `TOKEN_STORAGE_KEY` and `clearStoredSes
 
 Stores in `src/store/` are hand-rolled (no zustand/redux): a module-level `currentState`, a `Set` of listeners, and a `useXStore()` hook returning `[state, setState]`. Follow that shape for new stores.
 
+**Client-side candle cache.** The live chart's default range (no start/end, not replay) is cached in IndexedDB by [candleCache.ts](frontend/src/utils/candleCache.ts) + [candleCacheIdb.ts](frontend/src/utils/candleCacheIdb.ts), keyed `provider|SYMBOL|tf`. A usable entry is drawn immediately, then only the tail from the last cached bar (inclusive — it may still have been forming) is requested; `complete=false` entries still run the background deepening. Entries are LRU-evicted by count and total bars, ignored after `maxHistoryAgeMs` (retroactive split adjustments) or when the last bar is older than the quick window, and the whole cache is cleared on `SESSION_CLEARED_EVENT`. Replay windows and user-chosen ranges are never written — `chartCacheKeyRef` in `App.tsx` is null while they are on screen.
+
 Charts use `lightweight-charts` only — do not write a custom candlestick renderer. `charts/CandleChart.tsx` is ~3200 lines and owns most chart behavior.
 
 Components must not `fetch` directly — every call goes through `src/services/*`, which attaches the bearer token via `apiRequest`. This is not stylistic: `/api/market/*` requires auth, so a direct `fetch` gets a 401.

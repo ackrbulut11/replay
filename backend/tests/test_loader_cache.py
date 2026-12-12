@@ -395,3 +395,185 @@ class TestCachePathSecurity(unittest.TestCase):
     def test_yol_gecisi_sembol_olarak_reddedilir(self):
         with self.assertRaises(ValueError):
             self.loader._get_cache_path("forex", "../../secret", "1h")
+
+
+class BoundedProvider:
+    """
+    Geçmişi [history_start, history_end] ile sınırlı sahte sağlayıcı.
+
+    `history_end` piyasanın son işlem gününü (ör. Cuma) taklit eder; sonrasında
+    mum üretmez. `fail=True` iken ağ hatası fırlatır.
+    """
+
+    def __init__(self, history_start: datetime, history_end: datetime):
+        self.history_start = history_start
+        self.history_end = history_end
+        self.calls: list[tuple[datetime, datetime]] = []
+        self.fail = False
+
+    def fetch_ohlcv(self, symbol, timeframe, start_time, end_time):
+        self.calls.append((pd.Timestamp(start_time), pd.Timestamp(end_time)))
+        if self.fail:
+            raise ConnectionError("saglayici erisilemez")
+        start = max(pd.Timestamp(start_time), pd.Timestamp(self.history_start)).normalize()
+        end = min(pd.Timestamp(end_time), pd.Timestamp(self.history_end))
+        rows = []
+        cursor = start
+        while cursor <= end:
+            rows.append({
+                "timestamp": cursor, "open": 1.0, "high": 2.0,
+                "low": 0.5, "close": 1.5, "volume": 10.0,
+            })
+            cursor += timedelta(days=1)
+        return pd.DataFrame(rows, columns=["timestamp", "open", "high", "low", "close", "volume"])
+
+
+class TestProviderBoundaryMemory(unittest.TestCase):
+    """
+    Sağlayıcıdan "yeni mum yok" (kapalı piyasa) ya da "daha eski mum yok"
+    (listelenme tarihi) cevabı alındıktan sonra aynı istek tekrar sağlayıcıya
+    GİTMEMELİ. Eskiden ikisi de her istekte yeniden soruluyordu.
+    """
+
+    # 2026-12-11 Cuma; "şimdi" Cumartesi akşamı.
+    FRIDAY = datetime(2026, 12, 11)
+    NOW = datetime(2026, 12, 12, 19, 13)
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.mkdtemp()
+        self.loader = DataLoader()
+        self.loader.project_root = self.tmp
+        self.loader._retention_limit = lambda timeframe: None
+        self.clock = [1000.0]
+        self.loader._clock = lambda: self.clock[0]
+        self.provider = BoundedProvider(datetime(2017, 8, 17), self.FRIDAY)
+        self.loader.providers["binance"] = self.provider
+        patcher = unittest.mock.patch("app.data.loader.utc_now", lambda: self.NOW)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def load(self, start: datetime, end: datetime | None = None):
+        return self.loader.load_data(
+            provider_name="binance", symbol="TEST", timeframe="1d",
+            start_time=start, end_time=end or self.NOW,
+        )
+
+    def advance(self, seconds: float) -> None:
+        self.clock[0] += seconds
+
+    # ─── Kuyruk: kapalı piyasa ────────────────────────────────────────────
+
+    def test_closed_market_tail_is_not_refetched_within_freshness_window(self):
+        self.load(datetime(2026, 1, 1))
+        calls = len(self.provider.calls)
+        self.load(datetime(2026, 1, 1))
+        self.load(datetime(2026, 1, 1))
+        self.assertEqual(len(self.provider.calls), calls, "hafta sonu her istek sağlayıcıya gitti")
+
+    def test_tail_is_checked_again_after_freshness_window(self):
+        self.load(datetime(2026, 1, 1))
+        calls = len(self.provider.calls)
+        self.advance(301)
+        self.load(datetime(2026, 1, 1))
+        self.assertEqual(len(self.provider.calls), calls + 1)
+        # Bu kontrol de hatırlanır.
+        self.load(datetime(2026, 1, 1))
+        self.assertEqual(len(self.provider.calls), calls + 1)
+
+    def test_new_bar_after_window_is_picked_up(self):
+        self.load(datetime(2026, 1, 1))
+        self.provider.history_end = datetime(2026, 12, 14)  # Pazartesi açıldı
+        self.NOW = datetime(2026, 12, 14, 12, 0)
+        self.advance(301)
+        df = self.load(datetime(2026, 1, 1))
+        self.assertEqual(pd.Timestamp(df["timestamp"].max()), pd.Timestamp(2026, 12, 14))
+
+    def test_failed_tail_check_is_retried_next_request(self):
+        self.load(datetime(2026, 1, 1))
+        self.advance(301)
+        self.provider.fail = True
+        self.load(datetime(2026, 1, 1))
+        calls = len(self.provider.calls)
+        self.provider.fail = False
+        self.load(datetime(2026, 1, 1))
+        self.assertEqual(len(self.provider.calls), calls + 1, "hatalı kontrol 'yapıldı' sayılmamalı")
+
+    def test_request_ending_beyond_checked_range_is_fetched(self):
+        self.load(datetime(2026, 1, 1))
+        calls = len(self.provider.calls)
+        self.load(datetime(2026, 1, 1), end=self.NOW + timedelta(days=2))
+        self.assertEqual(len(self.provider.calls), calls + 1)
+
+    def test_check_is_per_symbol(self):
+        self.load(datetime(2026, 1, 1))
+        calls = len(self.provider.calls)
+        self.loader.load_data(
+            provider_name="binance", symbol="OTHER", timeframe="1d",
+            start_time=datetime(2026, 1, 1), end_time=self.NOW,
+        )
+        self.assertEqual(len(self.provider.calls), calls + 1)
+
+    def test_tail_check_after_existing_cache_is_remembered(self):
+        """Soğuk yükleme dışındaki yol: önbellek varken yapılan kuyruk kontrolü."""
+        self.load(datetime(2026, 1, 1))
+        self.loader._end_checks.clear()  # süreç yeniden başlamış gibi
+        self.load(datetime(2026, 1, 1))
+        calls = len(self.provider.calls)
+        self.load(datetime(2026, 1, 1))
+        self.assertEqual(len(self.provider.calls), calls)
+
+    # ─── Önek: sağlayıcının geçmişi bitti ─────────────────────────────────
+
+    def test_empty_prefix_is_not_reprobed(self):
+        self.load(datetime(2016, 12, 14))  # soğuk: geçmiş 2017-08-17'de başlıyor
+        self.load(datetime(2016, 12, 14))  # önek sorulur, boş döner
+        calls = len(self.provider.calls)
+        self.load(datetime(2016, 12, 14))
+        self.load(datetime(2015, 1, 1))
+        self.assertEqual(len(self.provider.calls), calls, "boş önek her istekte yeniden soruldu")
+
+    def test_prefix_is_reprobed_after_ttl(self):
+        self.load(datetime(2016, 12, 14))
+        self.load(datetime(2016, 12, 14))
+        calls = len(self.provider.calls)
+        self.advance(DataLoader.START_FLOOR_TTL_SECONDS + 1)
+        self.load(datetime(2016, 12, 14))
+        prefix_calls = [c for c in self.provider.calls[calls:] if c[0] < pd.Timestamp(2017, 8, 17)]
+        self.assertEqual(len(prefix_calls), 1)
+
+    def test_failed_prefix_probe_is_not_remembered(self):
+        self.load(datetime(2016, 12, 14))
+        self.provider.fail = True
+        self.load(datetime(2016, 12, 14))
+        self.provider.fail = False
+        calls = len(self.provider.calls)
+        self.load(datetime(2016, 12, 14))
+        prefix_calls = [c for c in self.provider.calls[calls:] if c[0] < pd.Timestamp(2017, 8, 17)]
+        self.assertEqual(len(prefix_calls), 1)
+
+    def test_partial_prefix_is_merged_and_not_treated_as_floor(self):
+        # Önbellek 2020'den başlıyor, sağlayıcının 2017'den verisi var.
+        self.load(datetime(2020, 1, 1))
+        df = self.load(datetime(2016, 12, 14))
+        self.assertEqual(pd.Timestamp(df["timestamp"].min()), pd.Timestamp(2017, 8, 17))
+        self.assertNotIn(("binance", "TEST", "1d"), self.loader._start_floors)
+
+    def test_floor_does_not_cover_a_cache_that_starts_later(self):
+        """Önbellek sonradan budanıp daha geç başlıyorsa eski kayıt geçersizdir."""
+        self.load(datetime(2017, 8, 17))
+        key = ("binance", "TEST", "1d")
+        self.loader._start_floors[key] = (self.clock[0], pd.Timestamp(2017, 1, 1))
+        self.assertFalse(self.loader._known_start_floor(key, pd.Timestamp(2017, 8, 17)))
+        self.loader._start_floors[key] = (self.clock[0], pd.Timestamp(2017, 8, 17))
+        self.assertTrue(self.loader._known_start_floor(key, pd.Timestamp(2017, 8, 17)))
+
+    def test_results_are_identical_with_and_without_memory(self):
+        first = self.load(datetime(2016, 12, 14))
+        self.load(datetime(2016, 12, 14))
+        cached = self.load(datetime(2016, 12, 14))
+        pd.testing.assert_frame_equal(
+            first.reset_index(drop=True), cached.reset_index(drop=True)
+        )

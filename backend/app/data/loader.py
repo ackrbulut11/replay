@@ -227,6 +227,23 @@ class DataLoader:
         self._mem_cache: OrderedDict[tuple, tuple[float, pd.DataFrame]] = OrderedDict()
         self._mem_cache_lock = threading.Lock()
 
+        # Sağlayıcıdan "yeni bir şey yok" / "daha eskisi yok" cevabı alındığını
+        # hatırlayan iki kayıt (bkz. load_data, kapsama kontrolü). İkisi de
+        # olmadan önbellek bu durumları hiçbir zaman "kapsanmış" saymıyor ve
+        # HER istek sağlayıcıya gidiyordu:
+        #   - Hafta sonu/tatil: son mum Cuma, "şimdi" Cumartesi akşamı. Kuyruk
+        #     kontrolü yeni mum getirmiyor, bir sonraki istek yine soruyordu.
+        #   - Binance BTCUSDT'nin geçmişi 2017-08'de başlıyor; 10 yıllık
+        #     varsayılan pencere 2016'dan istiyor, boş önek her istekte
+        #     yeniden soruluyordu.
+        # Yalnızca süreç içi tutulur: yeniden başlatmada bir kez yeniden
+        # sorulması zararsız. Süreler `_clock` ile ölçülür (testler değiştirir).
+        #   key -> (kontrol anı, kontrol edilen bitiş)
+        self._end_checks: dict[tuple, tuple[float, pd.Timestamp]] = {}
+        #   key -> (kontrol anı, sağlayıcının en eski mumu)
+        self._start_floors: dict[tuple, tuple[float, pd.Timestamp]] = {}
+        self._clock = time.monotonic
+
         # Replay pencereleri: ana parquet'ten ayrı, sınırlı bir LRU.
         # Ana önbelleğe karışmaz — bkz. get_window.
         self._window_cache: OrderedDict[tuple, pd.DataFrame] = OrderedDict()
@@ -1087,6 +1104,40 @@ class DataLoader:
         resampled.dropna(subset=["open"], inplace=True)
         return resampled.reset_index()
 
+    # Sağlayıcı "daha eskisi yok" dediyse bu kadar süre tekrar sorulmaz. Sınırlı
+    # tutulur: geçici bir arıza boş cevap döndürdüyse geçmiş süreç boyunca
+    # kısa kalmasın.
+    START_FLOOR_TTL_SECONDS = 6 * 60 * 60
+
+    def _recent_end_check(self, cache_key: tuple, needed_end, delta: timedelta) -> bool:
+        """
+        Kuyruk, dosya tazeliğiyle aynı süre (`min(300 sn, mum süresi)`) içinde
+        sağlayıcıya sorulduysa ve istenen bitiş o kontrolün kapsadığı yerden
+        bu süreden fazla ileride değilse True.
+        """
+        record = self._end_checks.get(cache_key)
+        if record is None:
+            return False
+        checked_at, checked_until = record
+        window = min(300.0, delta.total_seconds())
+        if self._clock() - checked_at >= window:
+            return False
+        return pd.Timestamp(needed_end) <= checked_until + timedelta(seconds=window)
+
+    def _known_start_floor(self, cache_key: tuple, cached_start) -> bool:
+        """
+        Sağlayıcının bu sembolde `cached_start`'tan eski mumu olmadığı yakın
+        zamanda doğrulandıysa True. Önbellek o tarihten sonrasına budandıysa
+        (ör. retention) kayıt artık bir şey kanıtlamaz.
+        """
+        record = self._start_floors.get(cache_key)
+        if record is None:
+            return False
+        checked_at, floor = record
+        if self._clock() - checked_at >= self.START_FLOOR_TTL_SECONDS:
+            return False
+        return pd.Timestamp(cached_start) <= floor
+
     def load_data(self, provider_name: str, symbol: str, timeframe: str, start_time: datetime, end_time: datetime) -> pd.DataFrame:
         provider_name = provider_name.lower()
         symbol = symbol.upper()
@@ -1151,6 +1202,9 @@ class DataLoader:
                 provider = self.get_provider(provider_name)
                 with timed_provider_call():
                     df = provider.fetch_ohlcv(symbol, timeframe, start_time, end_time)
+                # Bitişe kadar sorundu: kapalı piyasada boş kuyruk ardından
+                # gelen istekte yeniden sorulmasın.
+                self._end_checks[cache_key] = (self._clock(), pd.Timestamp(end_time))
 
                 if not df.empty:
                     # Taze veri de önbellekten okunan veriyle AYNI normalizasyondan
@@ -1192,7 +1246,11 @@ class DataLoader:
             # 182 gün = 262.080 mum, RETENTION_1M 100.000 -> istek başına 163 sayfa.
             retention_limit = self._retention_limit(timeframe)
             at_retention_cap = retention_limit is not None and len(df) >= retention_limit
-            has_start_covered = (needed_start >= cached_start) or at_retention_cap
+            has_start_covered = (
+                (needed_start >= cached_start)
+                or at_retention_cap
+                or self._known_start_floor(cache_key, cached_start)
+            )
             
             # Bitiş tarihi kapsanıyor mu veya dosya son 5 dakika içinde güncellendi mi?
             cache_age_seconds = time.time() - file_mtime
@@ -1201,8 +1259,12 @@ class DataLoader:
             current_candle = cached_end + delta > now
             fresh = cache_age_seconds < min(300, delta.total_seconds())
             has_end_covered = (
-                needed_end <= cached_end and (not current_candle or fresh)
-            ) or (fresh and cached_end <= needed_end <= cached_end + delta)
+                (needed_end <= cached_end and (not current_candle or fresh))
+                or (fresh and cached_end <= needed_end <= cached_end + delta)
+                # Kuyruk az önce sağlayıcıya soruldu (yeni mum gelsin gelmesin):
+                # dosya tazeliğiyle AYNI süre boyunca kapsanmış sayılır.
+                or self._recent_end_check(cache_key, needed_end, delta)
+            )
             
             # Eğer HEM geçmiş (başlangıç) HEM DE güncel (bitiş) verisi kapsanıyorsa, doğrudan önbellekten dön
             if has_start_covered and has_end_covered:
@@ -1215,12 +1277,20 @@ class DataLoader:
             
             # Retention tavanındaysak önek indirmek boşunadır: gelen mumlar
             # birleştirmeden hemen sonra tekrar kırpılırdı.
-            if needed_start < cached_start and not at_retention_cap:
+            if not has_start_covered:
                 try:
                     with timed_provider_call():
                         df_before = provider.fetch_ohlcv(
                             symbol, timeframe, needed_start, cached_start
                         )
+                    # Önbellekteki ilk mumdan ÖNCE hiç mum yoksa sağlayıcının
+                    # geçmişi burada başlıyor. Yalnızca BOŞ cevapta kaydedilir:
+                    # kısmi bir cevap sayfalama/kaynak sınırı olabilir.
+                    if df_before.empty or not (
+                        pd.to_datetime(df_before["timestamp"]) < cached_start
+                    ).any():
+                        df_before = pd.DataFrame()
+                        self._start_floors[cache_key] = (self._clock(), cached_start)
                 except Exception as e:
                     logger.warning("Onek verisi cekilemedi (%s %s): %s", symbol, timeframe, e)
                     
@@ -1235,6 +1305,9 @@ class DataLoader:
                         df_after = provider.fetch_ohlcv(
                             symbol, timeframe, refresh_start, refresh_end
                         )
+                    # Hata yoksa kaydedilir: hata durumunda bir sonraki istek
+                    # yeniden denemeli.
+                    self._end_checks[cache_key] = (self._clock(), pd.Timestamp(refresh_end))
                 except Exception as e:
                     logger.warning("Sonek verisi cekilemedi (%s %s): %s", symbol, timeframe, e)
                     

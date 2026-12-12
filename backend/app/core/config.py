@@ -151,6 +151,28 @@ class Settings(BaseSettings):
             return "postgresql://" + value[len("postgres://") :]
         return value
 
+    @field_validator("GOOGLE_CLIENT_ID")
+    @classmethod
+    def _default_google_client_id(cls, value: str) -> str:
+        """Boş bırakılmış `GOOGLE_CLIENT_ID=` satırı varsayılanı ezmesin.
+
+        .env'de değeri boş bir satır, kimliği "" yapıyor ve `/auth/google`
+        her girişi 500 ile reddediyordu — frontend aynı varsayılanla
+        çalıştığı için tarayıcı tarafında her şey doğru görünüyordu.
+        """
+        return value.strip() or DEFAULT_GOOGLE_CLIENT_ID
+
+    @field_validator("JWT_SECRET_KEY")
+    @classmethod
+    def _default_jwt_secret(cls, value: str) -> str:
+        """Boş `JWT_SECRET_KEY=` satırı geliştirme anahtarına düşer.
+
+        Boş anahtarla PyJWT "HMAC key must not be empty" fırlatıyor ve
+        `/auth/google` her girişi 500 ile reddediyordu. Üretimde güvenlik
+        kaybı yok: `assert_production_ready()` dev anahtarını reddeder.
+        """
+        return value.strip() or DEV_JWT_SECRET_KEY
+
     @property
     def admin_emails(self) -> set[str]:
         """ADMIN_EMAILS'i normalize edilmiş (küçük harf, boşluksuz) bir kümeye çevirir."""

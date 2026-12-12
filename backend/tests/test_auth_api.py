@@ -207,6 +207,40 @@ class TestAuthenticatedFlow(unittest.TestCase):
         self.assertEqual(client.post("/api/auth/logout").status_code, 200)
 
 
+class TestGoogleClientIdDefault(unittest.TestCase):
+    """.env'deki bos `GOOGLE_CLIENT_ID=` satiri varsayilani ezmemeli.
+
+    Ezdiginde `/auth/google` her girisi 500 ile reddediyordu.
+    """
+
+    def test_bos_deger_varsayilana_duser(self):
+        from app.core.config import DEFAULT_GOOGLE_CLIENT_ID, Settings
+
+        self.assertEqual(Settings(GOOGLE_CLIENT_ID="").GOOGLE_CLIENT_ID, DEFAULT_GOOGLE_CLIENT_ID)
+        self.assertEqual(Settings(GOOGLE_CLIENT_ID="  ").GOOGLE_CLIENT_ID, DEFAULT_GOOGLE_CLIENT_ID)
+
+    def test_dolu_deger_korunur(self):
+        from app.core.config import Settings
+
+        self.assertEqual(Settings(GOOGLE_CLIENT_ID="baska-id").GOOGLE_CLIENT_ID, "baska-id")
+
+
+class TestJwtSecretDefault(unittest.TestCase):
+    """.env'deki bos `JWT_SECRET_KEY=` satiri token imzalamayi kirmamali."""
+
+    def test_bos_deger_dev_anahtarina_duser(self):
+        from app.core.config import DEV_JWT_SECRET_KEY, Settings
+
+        self.assertEqual(Settings(JWT_SECRET_KEY="").JWT_SECRET_KEY, DEV_JWT_SECRET_KEY)
+
+    def test_uretimde_bos_anahtar_yine_reddedilir(self):
+        from app.core.config import Settings
+
+        s = Settings(JWT_SECRET_KEY="", ENVIRONMENT="production", DATABASE_URL="postgresql://x/y")
+        with self.assertRaises(Exception):
+            s.assert_production_ready()
+
+
 class TestProductionConfigGuard(unittest.TestCase):
     """Uretimde guvensiz varsayilanlarla acilis ENGELLENIR.
 

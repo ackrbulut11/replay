@@ -151,7 +151,8 @@ TradingResearchPlatform/
 │   │   │   │   ├── nasdaq.py
 │   │   │   │   └── forex.py          # Tick volume & Intraday Yahoo FX provider
 │   │   │   │
-│   │   │   └── loader.py             # L1 RAM Cache, Parquet storage & thread safety
+│   │   │   ├── loader.py             # L1 RAM Cache, Parquet storage & thread safety
+│   │   │   └── warmup.py             # Açılışta en popüler favorileri arkaplanda önbelleğe ısıtır
 │   │   │
 │   │   ├── database/                 # SQLite ORM Models (SQLAlchemy)
 │   │   │   ├── sqlite.py             # Engine & Session (aktif — DATABASE_URL sqlite:///./storage/database/app.db)

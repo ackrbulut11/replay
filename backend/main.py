@@ -139,9 +139,25 @@ async def lifespan(_: FastAPI):
         scheduler = start_market_update_scheduler()
     warm_binance_endpoint()
 
+    # Favorilerin verisini arkaplanda RAM'e/parquet'e ısıt (bkz. data/warmup.py).
+    warmup_stop = threading.Event()
+    if settings.WARMUP_ON_STARTUP:
+        from app.data.warmup import start_warmup_thread
+
+        start_warmup_thread(
+            delay_seconds=settings.WARMUP_DELAY_SECONDS,
+            timeframes=[tf.strip() for tf in settings.WARMUP_TIMEFRAMES.split(",") if tf.strip()],
+            max_symbols=settings.WARMUP_MAX_SYMBOLS,
+            gap_seconds=settings.WARMUP_GAP_SECONDS,
+            stop_event=warmup_stop,
+        )
+
     try:
         yield
     finally:
+        # Isıtma sürüyorsa bir sonraki sembolde durur; daemon thread olduğu
+        # için kapanışı bekletmez.
+        warmup_stop.set()
         if scheduler is not None:
             scheduler.shutdown(wait=False)
 

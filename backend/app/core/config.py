@@ -80,6 +80,21 @@ class Settings(BaseSettings):
     # birinde açık bırakmak için kullanılabilir.
     ENABLE_SCHEDULER: bool = True
 
+    # ─── Açılışta favori ısıtma (bkz. app/data/warmup.py) ────────────────────
+    #
+    # Render free'de her uyanışta RAM ve parquet önbelleği boş. Açılıştan
+    # WARMUP_DELAY_SECONDS sonra, kullanıcıların Favoriler'inde en çok geçen
+    # WARMUP_MAX_SYMBOLS sembol, WARMUP_TIMEFRAMES dilimlerinde grafiğin
+    # varsayılan geçmiş penceresiyle sırayla yüklenir. Testlerde kapalıdır
+    # (tests/__init__.py); ağ isteği atmaması gereken her ortamda false yapın.
+    WARMUP_ON_STARTUP: bool = True
+    WARMUP_DELAY_SECONDS: float = 5.0
+    # Virgülle ayrılmış; varsayılan grafik dilimi (1d) yeterli. Her ek dilim
+    # sağlayıcıya sembol başına bir istek daha demek.
+    WARMUP_TIMEFRAMES: str = "1d"
+    WARMUP_MAX_SYMBOLS: int = 20
+    WARMUP_GAP_SECONDS: float = 0.5
+
     # ─── Performans ölçümü (geliştirme aracı) ────────────────────────────────
     #
     # Her isteğin süresini, hangi faz olduğunu ve süreyi neyin harcadığını

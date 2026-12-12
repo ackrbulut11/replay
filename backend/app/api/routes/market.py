@@ -27,6 +27,7 @@ from app.data.loader import (
     WINDOW_BARS_BEFORE,
 )
 from app.data.symbols import get_symbols, search_symbols
+from app.data.warmup import default_history_start
 from app.utils.time import utc_now
 from app.database.models import User
 
@@ -308,20 +309,9 @@ def get_market_data(
                     detail="Invalid start date format. Use YYYY-MM-DD or YYYY-MM-DD HH:MM:SS."
                 )
     else:
-        # Zaman dilimine (timeframe) göre akıllı varsayılan
-        from datetime import timedelta
-        if timeframe == "1mo":
-            start_dt = end_dt - timedelta(days=20*365)
-        elif timeframe == "1w":
-            start_dt = end_dt - timedelta(days=10*365)
-        elif timeframe == "1d":
-            start_dt = end_dt - timedelta(days=10*365)
-        elif timeframe == "4h":
-            start_dt = end_dt - timedelta(days=3*365)
-        elif timeframe == "1h":
-            start_dt = end_dt - timedelta(days=3*365)
-        else: # 15m, 5m, 1m
-            start_dt = end_dt - timedelta(days=182)  # ~6 ay
+        # Zaman dilimine göre varsayılan pencere. Açılış ısıtması da aynı
+        # pencereyi yüklediği için tek yerde tanımlı (bkz. data/warmup.py).
+        start_dt = default_history_start(timeframe, end_dt)
 
     try:
         df = loader.load_data(

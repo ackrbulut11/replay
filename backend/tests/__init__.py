@@ -33,6 +33,9 @@ from tempfile import TemporaryDirectory
 # Herhangi bir `app.*` modülü (ve onun üzerinden `app.core.config`) import
 # edilmeden ÖNCE ayarlanmalı; bu satır dosyadaki ilk import'tan önce duruyor.
 os.environ.setdefault("PERF_LOG", "false")
+# Açılış ısıtması (app/data/warmup.py) `with TestClient(app)` ile lifespan'i
+# çalıştıran testlerde gerçek sağlayıcılara istek atardı.
+os.environ.setdefault("WARMUP_ON_STARTUP", "false")
 
 # Testler geliştiricinin gerçek veritabanına hiçbir zaman bağlanmaz.
 _test_storage = TemporaryDirectory(prefix="replay-tests-", ignore_cleanup_errors=True)

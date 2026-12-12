@@ -186,6 +186,7 @@ TradingResearchPlatform/
 │   │   │   ├── replay_engine.py
 │   │   │   ├── execution.py           # Komisyon/slipaj, pozisyon boyutlandırma, portföy simülasyonu
 │   │   │   ├── comparison.py          # Manuel backtest ↔ strateji karşılaştırması
+│   │   │   ├── evaluation_cache.py    # Aynı tekli testin kayıtlı sonucunu yeniden kullanma (parmak izi)
 │   │   │   └── backtest_engine.py     # STUB
 │   │   │
 │   │   ├── journal/

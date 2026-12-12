@@ -336,6 +336,14 @@ export interface SaveOptions {
   complete: boolean;
   /** Verilmezse "şimdi" — yani geçmiş az önce baştan çekildi. */
   historyFetchedAt?: number;
+  /**
+   * Doluysa (zaman dilimi), bu anahtar için o dilimde hâlâ KULLANILABİLİR bir
+   * kayıt varsa yazma atlanır. Favori ön yüklemesi bunu kullanır: istek
+   * sürerken kullanıcı o sembolü açıp tam geçmişi yazdıysa, ön yüklemenin
+   * dar penceresi onu ezmemeli. Kontrol yazma kuyruğunun İÇİNDE yapılır,
+   * yani aynı örnek üzerinden gelen diğer yazmalara göre atomiktir.
+   */
+  skipIfUsableFor?: string;
 }
 
 /**
@@ -412,6 +420,15 @@ export class CandleCache {
 
     const run = async (): Promise<boolean> => {
       try {
+        if (opts.skipIfUsableFor) {
+          const existing = (await this.backend.listMeta()).find((m) => m.key === key);
+          if (
+            existing &&
+            isEntryUsable(existing, opts.skipIfUsableFor, this.options.now(), this.options.maxHistoryAgeMs)
+          ) {
+            return false;
+          }
+        }
         await this.backend.write({ meta, packed });
         const metas = await this.backend.listMeta();
         const evict = selectEvictions(metas, this.options, key);

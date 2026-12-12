@@ -101,7 +101,8 @@ TradingResearchPlatform/
 │   │   │
 │   │   └── utils/
 │   │       ├── candleCache.ts        # Tarayıcı mum önbelleği: saf mantık (anahtar, kuyruk birleştirme, LRU)
-│   │       └── candleCacheIdb.ts     # Önbelleğin IndexedDB deposu + uygulama genelindeki tek örnek
+│   │       ├── candleCacheIdb.ts     # Önbelleğin IndexedDB deposu + uygulama genelindeki tek örnek
+│   │       └── favoritePrefetch.ts   # Favorilerin hızlı penceresini boşta önbelleğe çeker
 │   │
 │   └── e2e/                          # Playwright test senaryoları
 │

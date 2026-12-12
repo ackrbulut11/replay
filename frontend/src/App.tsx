@@ -29,6 +29,7 @@ import {
   quickWindowDays,
 } from './utils/candleCache';
 import { getCandleCache } from './utils/candleCacheIdb';
+import { DEFAULT_PREFETCH, planFavoritePrefetch, runFavoritePrefetch } from './utils/favoritePrefetch';
 
 const CandleChart = lazy(() => import('./charts/CandleChart'));
 const StrategyPage = lazy(() => import('./pages/StrategyPage'));
@@ -721,6 +722,70 @@ function MainApp() {
     void handleLoadChart(controller.signal);
     return () => controller.abort();
   }, [replayState.isReplayActive, isAuthenticated, symbol, handleLoadChart]);
+
+  // ─── Favorileri boştayken önceden yükle (bkz. utils/favoritePrefetch.ts) ──
+  // Bağımlılık olarak listenin kendisi değil, yalnızca sembol kimliklerinden
+  // oluşan bir imza kullanılır: fiyat tazelemeleri listeyi her birkaç saniyede
+  // yeniden üretiyor ve turu boşuna iptal edip baştan başlatırdı.
+  const favoritesSignature = JSON.stringify(
+    (watchlistState.lists.find((g) => g.id === 'favoriler')?.items ?? [])
+      .filter((item) => item.kind !== 'section')
+      .map((item) => [item.provider, item.symbol])
+  );
+
+  useEffect(() => {
+    if (!isAuthenticated || loading) return;
+    const favorites = (JSON.parse(favoritesSignature) as [string, string][]).map(([p, s]) => ({
+      provider: p,
+      symbol: s,
+    }));
+    if (favorites.length === 0) return;
+    // Kullanıcı veri tasarrufu istiyorsa arkaplanda indirme yapma.
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (connection?.saveData) return;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void (async () => {
+        const cache = getCandleCache();
+        const metas = await cache.listMeta();
+        if (controller.signal.aborted) return;
+        const targets = planFavoritePrefetch(
+          favorites,
+          timeframe,
+          chartCacheKey(provider, symbol, timeframe),
+          metas,
+          Date.now(),
+          { maxTargets: DEFAULT_PREFETCH.maxTargets, maxHistoryAgeMs: cache.settings.maxHistoryAgeMs }
+        );
+        if (targets.length === 0) return;
+
+        await runFavoritePrefetch(targets, {
+          signal: controller.signal,
+          gapMs: DEFAULT_PREFETCH.gapMs,
+          maxConsecutiveFailures: DEFAULT_PREFETCH.maxConsecutiveFailures,
+          shouldContinue: () => document.visibilityState !== 'hidden',
+          fetchQuick: (target, signal) =>
+            getRange({
+              provider: target.provider,
+              symbol: target.symbol,
+              timeframe,
+              start: formatUtcDate(Date.now() / 1000 - quickWindowDays(timeframe) * 86_400),
+              end: '',
+              signal,
+            }),
+          // Hızlı pencere: geçmişin gerisi, sembol açılınca derinleştirilir.
+          save: (target, candles) =>
+            cache.save(target.key, candles, { complete: false, skipIfUsableFor: timeframe }),
+        });
+      })();
+    }, DEFAULT_PREFETCH.startDelayMs);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isAuthenticated, loading, favoritesSignature, provider, symbol, timeframe]);
 
   // İmleç yüklü verinin sonuna yaklaştıysa ileri yönü uzat.
   //

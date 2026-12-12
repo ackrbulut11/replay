@@ -110,6 +110,8 @@ Anything that walks the rule tree must use `iter_conditions()`/`iter_operands()`
 
 [validation.py](backend/app/rules/validation.py) checks the tree at **save time** (create/update return 422 with a list of errors); [templates.py](backend/app/rules/templates.py) holds ready-made starter strategies served by `GET /api/strategy/templates`.
 
+Templates marked `recommended: True` (with an `evidence` backtest summary) are copied into a user's account **once**, on the first login after the account exists, gated by `users.defaults_seeded` (migration 0018). A deleted default never comes back; a seeding failure never blocks login and is retried next login. Only mark a template recommended after it has been backtested after costs across markets (`scripts/backtest_templates.py`) — the `evidence` strings quote those numbers.
+
 Evaluation path: `StrategyEngine.evaluate()` → `RuleEngine.evaluate_range()` (bar-by-bar loop, position state machine `none|long|short`) → `RuleEngine.evaluate_bar_with_state()` → `RuleEvaluator.evaluate_group()` → `IndicatorRegistry.get_value()`.
 
 Order inside each bar of `evaluate_range`: (1) execute a pending signal at the bar's **open**, (2) check TP/SL against the resulting position, (3) evaluate rules and queue a new pending signal. Rule signals are delayed by `bar_delay` (default 1, per RULES.md §22); TP/SL is **not** delayed — those are resting orders, not decisions made on a close.

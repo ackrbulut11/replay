@@ -14,9 +14,12 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   GripVertical,
+  Library,
+  Check,
 } from 'lucide-react';
 import type { Strategy } from '../types/strategy';
 import { strategyStore } from '../store/strategyStore';
+import { getTemplates, type StrategyTemplate } from '../services/strategyApi';
 
 interface StrategyListProps {
   strategies: Strategy[];
@@ -37,6 +40,35 @@ export default function StrategyList({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+  const [showTemplates, setShowTemplates] = useState(false);
+  const [templates, setTemplates] = useState<StrategyTemplate[] | null>(null);
+  const [templateError, setTemplateError] = useState<string | null>(null);
+  const [addingKey, setAddingKey] = useState<string | null>(null);
+
+  const savedNames = new Set(strategies.map((s) => s.name));
+
+  const toggleTemplates = async () => {
+    const next = !showTemplates;
+    setShowTemplates(next);
+    if (next && templates === null) {
+      try {
+        setTemplateError(null);
+        setTemplates(await getTemplates());
+      } catch {
+        setTemplateError('Hazır stratejiler yüklenemedi');
+      }
+    }
+  };
+
+  const handleAddTemplate = async (template: StrategyTemplate) => {
+    setAddingKey(template.key);
+    await strategyStore.createStrategy({
+      ...template.strategy,
+      name: template.name,
+      description: template.description,
+    });
+    setAddingKey(null);
+  };
 
   const filteredStrategies = strategies.filter(
     (s) =>
@@ -82,6 +114,8 @@ export default function StrategyList({
 
   const handleDuplicate = async (e: React.MouseEvent, strategy: Strategy) => {
     e.stopPropagation();
+    // TP/SL, açığa satış ve maliyetler de kopyalanır; yoksa kopya aynı
+    // strateji değildir (zarar durdur sessizce kaybolurdu).
     await strategyStore.createStrategy({
       name: `${strategy.name} (Kopya)`,
       description: strategy.description,
@@ -89,6 +123,12 @@ export default function StrategyList({
       entry_rules: strategy.entry_rules,
       exit_rules: strategy.exit_rules,
       timeframe_filters: strategy.timeframe_filters,
+      allow_short: strategy.allow_short,
+      take_profit_pct: strategy.take_profit_pct,
+      stop_loss_pct: strategy.stop_loss_pct,
+      bar_delay: strategy.bar_delay,
+      commission_bps: strategy.commission_bps,
+      slippage_bps: strategy.slippage_bps,
     });
   };
 
@@ -115,13 +155,27 @@ export default function StrategyList({
             <h2 className="text-sm font-medium text-content-strong">Stratejiler</h2>
             <span className="font-mono text-2xs text-content-faint">{strategies.length}</span>
           </div>
-          <button
-            onClick={onNew}
-            className="flex items-center gap-1.5 rounded-md bg-accent-400 px-2.5 py-1.5 text-xs font-medium text-ink-950 transition-colors ease-out hover:bg-accent-300"
-          >
-            <Plus className="h-3.5 w-3.5" strokeWidth={2} />
-            Yeni
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={toggleTemplates}
+              aria-expanded={showTemplates}
+              className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs transition-colors ease-out ${
+                showTemplates
+                  ? 'border-accent-500 text-content-strong'
+                  : 'border-line-strong text-content hover:bg-surface-hover'
+              }`}
+            >
+              <Library className="h-3.5 w-3.5" strokeWidth={1.75} />
+              Hazır
+            </button>
+            <button
+              onClick={onNew}
+              className="flex items-center gap-1.5 rounded-md bg-accent-400 px-2.5 py-1.5 text-xs font-medium text-ink-950 transition-colors ease-out hover:bg-accent-300"
+            >
+              <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+              Yeni
+            </button>
+          </div>
         </div>
 
         {/* Arama */}
@@ -140,6 +194,66 @@ export default function StrategyList({
           />
         </div>
       </div>
+
+      {/* Hazır stratejiler: backend şablonları. "Ekle" kullanıcının kendi
+          hesabına normal bir strateji olarak kaydeder; sonra düzenlenebilir. */}
+      {showTemplates && (
+        <div className="custom-scrollbar max-h-[45%] flex-shrink-0 overflow-y-auto border-b border-line bg-surface-raised">
+          {templateError ? (
+            <p className="px-4 py-3 text-xs text-loss-400">{templateError}</p>
+          ) : templates === null ? (
+            <p className="px-4 py-3 text-xs text-content-faint">Yükleniyor…</p>
+          ) : (
+            // Önerilenler (gerçek veride maliyet sonrası kârlı çıkanlar) üstte.
+            [...templates]
+              .sort((a, b) => Number(Boolean(b.recommended)) - Number(Boolean(a.recommended)))
+              .map((template) => {
+              const isSaved = savedNames.has(template.name);
+              const isAdding = addingKey === template.key;
+              return (
+                <div
+                  key={template.key}
+                  className="flex items-start gap-2 border-b border-line-subtle py-2 pl-4 pr-2.5 last:border-b-0"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <h3 className="truncate text-xs text-content">{template.name}</h3>
+                      {template.recommended && (
+                        <span className="shrink-0 rounded-sm bg-profit-500/10 px-1 py-px text-[10px] font-medium text-profit-400">
+                          Önerilen
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 line-clamp-2 text-2xs leading-relaxed text-content-faint">
+                      {template.description}
+                    </p>
+                    {template.evidence && (
+                      <p className="mt-0.5 font-mono text-[10px] text-content-faint">
+                        {template.evidence}
+                      </p>
+                    )}
+                  </div>
+                  {isSaved ? (
+                    <span className="flex shrink-0 items-center gap-1 px-1.5 py-1 text-2xs text-content-faint">
+                      <Check className="h-3 w-3" strokeWidth={2} />
+                      Kayıtlı
+                    </span>
+                  ) : (
+                    <button
+                      onClick={() => handleAddTemplate(template)}
+                      disabled={isAdding}
+                      aria-label={`${template.name} stratejisini kaydet`}
+                      className="shrink-0 rounded-md border border-line-strong px-2 py-1 text-2xs text-content transition-colors ease-out hover:border-accent-500 hover:text-content-strong disabled:opacity-50"
+                    >
+                      {isAdding ? 'Ekleniyor…' : 'Ekle'}
+                    </button>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
 
       {/* Liste.
           Kart yerine düz satır: panel zaten bir kart, içine kart koymak ikinci

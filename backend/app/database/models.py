@@ -38,6 +38,9 @@ class User(Base):
     # eski refresh token'lar aninda gecersiz olur. Eskiden cikis yapmak
     # token'i yalnizca tarayicidan siliyordu, sunucuda gecerli kaliyordu.
     token_version = Column(Integer, nullable=False, default=0, server_default="0")
+    # Onerilen stratejiler hesaba eklendi mi? Yalnizca bir kez eklenir; kullanici
+    # silerse geri gelmez (bkz. migration 0018, auth/router._seed_default_strategies).
+    defaults_seeded = Column(Boolean, nullable=False, default=False, server_default=sa_false())
 
     # Relationships
     strategies = relationship("Strategy", back_populates="user", cascade="all, delete-orphan")

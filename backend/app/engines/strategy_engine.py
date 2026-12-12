@@ -136,6 +136,33 @@ class StrategyEngine:
         )
         return [self._row_to_dict(r) for r in rows]
 
+    def seed_default_strategies(self, db: Session, user_id: str) -> int:
+        """
+        Önerilen şablonları kullanıcının hesabına normal stratejiler olarak ekler.
+
+        Yalnızca YENİ kullanıcı için çağrılır (bkz. auth/router.py): boş bir
+        strateji listesiyle karşılaşan kullanıcı neyi deneyeceğini bilemiyordu.
+        Aynı adlı bir strateji zaten varsa atlanır; böylece iki kez çağrılsa
+        bile kopya oluşmaz. Eklenen strateji sayısını döndürür.
+        """
+        from app.rules.templates import default_templates
+
+        existing = {
+            name for (name,) in db.query(Strategy.name).filter(Strategy.user_id == user_id).all()
+        }
+        added = 0
+        for template in default_templates():
+            if template["name"] in existing:
+                continue
+            request = StrategyCreateRequest(
+                **template["strategy"],
+                name=template["name"],
+                description=template["description"],
+            )
+            self.create_strategy(db, request, user_id)
+            added += 1
+        return added
+
     def get_strategy(self, db: Session, strategy_id: str, user_id: str) -> dict | None:
         """
         Stratejiyi döndürür — yalnızca sahibi ise.

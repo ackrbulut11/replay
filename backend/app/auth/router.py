@@ -68,6 +68,28 @@ class UserResponse(BaseModel):
         from_attributes = True
 
 
+def _seed_default_strategies(db: Session, user: User) -> None:
+    """Önerilen stratejileri kullanıcının hesabına BİR KEZ ekler.
+
+    Yeni hesaplar ilk girişte, bu özellikten önce açılmış hesaplar bir sonraki
+    girişte alır (`defaults_seeded` bayrağı, migration 0018). Kullanıcı sonra
+    silerse geri gelmez. Hata girişi ASLA engellemez: varsayılan stratejiler bir
+    kolaylıktır, eklenemezlerse liste boş kalır ve bir sonraki girişte yeniden
+    denenir.
+    """
+    # StrategyEngine fonksiyon içinde import edilir: auth modülü strateji
+    # motorunu (pandas, göstergeler) her import'ta yüklemesin.
+    from app.engines.strategy_engine import StrategyEngine
+
+    try:
+        StrategyEngine().seed_default_strategies(db, user.id)
+        user.defaults_seeded = True
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Varsayilan stratejiler eklenemedi (user_id=%s)", user.id)
+
+
 def build_user_response(user: User) -> UserResponse:
     """ORM kullanıcısını is_admin alanı doldurulmuş yanıta çevirir."""
     return UserResponse(
@@ -170,6 +192,9 @@ def google_auth(
             user.google_id = user_info.get("google_id")
         user.last_login_at = datetime.utcnow()
         db.commit()
+
+    if not user.defaults_seeded:
+        _seed_default_strategies(db, user)
 
     # Access ve Refresh token üret. Refresh token kullanıcının güncel
     # `token_version`'ını taşır: çıkış bu sayacı artırınca eski token'lar

@@ -138,6 +138,62 @@ test.describe('oturum açıkken', () => {
     await expect(page.locator('body')).not.toBeEmpty();
   });
 
+  test('hazır strateji tek tıkla tüm alanlarıyla kaydedilir', async ({ page }) => {
+    const template = {
+      key: 'rsi2_connors',
+      name: 'RSI(2) Kısa Vade Dip (Connors)',
+      description: 'Test şablonu',
+      strategy: {
+        parameters: [],
+        entry_rules: { logic: 'AND', conditions: [] },
+        exit_rules: { logic: 'AND', conditions: [] },
+        timeframe_filters: [],
+        allow_short: false,
+        take_profit_pct: null,
+        stop_loss_pct: 6,
+        bar_delay: 1,
+        commission_bps: 10,
+        slippage_bps: 5,
+      },
+    };
+    let created: Record<string, unknown> | null = null;
+
+    // Sonra kaydedilen rota önce eşleşir: genel taklidin önüne geçer.
+    await page.route('**/api/strategy/templates', (route) =>
+      route.fulfill({ json: { templates: [template] } })
+    );
+    await page.route(/\/api\/strategy\/?$/, async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      created = route.request().postDataJSON();
+      return route.fulfill({
+        json: {
+          message: 'ok',
+          strategy: {
+            ...template.strategy,
+            id: 's-1',
+            name: template.name,
+            description: template.description,
+            version: 1,
+            created_at: '2026-01-01T00:00:00Z',
+            updated_at: '2026-01-01T00:00:00Z',
+          },
+        },
+      });
+    });
+
+    await page.goto('/app/strategy');
+    await page.getByRole('button', { name: 'Hazır' }).click();
+    await page.getByRole('button', { name: `${template.name} stratejisini kaydet` }).click();
+
+    await expect(page.getByText('Kayıtlı')).toBeVisible();
+    expect(created).toMatchObject({
+      name: template.name,
+      stop_loss_pct: 6,
+      commission_bps: 10,
+      slippage_bps: 5,
+    });
+  });
+
   test('konsolda çalışma zamanı hatası oluşmaz', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));

@@ -252,6 +252,7 @@ TradingResearchPlatform/
 │   ├── import_strategies_to_db.py    # Eski JSON stratejileri veritabanına aktarır (tek seferlik)
 │   ├── import_alerts_to_db.py        # Eski JSON alarmları veritabanına aktarır (tek seferlik)
 │   ├── generate_indicator_parity.py  # backend/tests/indicator_parity.json altın örneğini üretir
+│   ├── backtest_templates.py         # Hazır şablonları 1h/4h azami geçmişte toplu test eder
 │   └── perf_log.py                   # Canlı performans izleyici (ayrı terminalde çalışır)
 │
 └── .github/

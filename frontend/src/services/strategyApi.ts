@@ -166,6 +166,10 @@ export interface StrategyTemplate {
   name: string;
   description: string;
   strategy: StrategyCreateRequest;
+  /** Gerçek veride maliyetler düşüldükten sonra da kârlı çıkanlar. */
+  recommended?: boolean;
+  /** Backtest özeti, ör. "Medyan +%16 · 28 testin 19'u kârlı". */
+  evidence?: string;
 }
 
 /** Hazır şablonları getirir (boş editörden başlamamak için). */

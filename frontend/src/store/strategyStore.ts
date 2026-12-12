@@ -89,6 +89,17 @@ function setState(partial: Partial<StrategyState>) {
   notify();
 }
 
+/**
+ * Tekli değerlendirme sıra numarası. Yalnızca EN SON başlatılan isteğin sonucu
+ * state'e yazılır.
+ *
+ * "Grafikte Göster" artık değerlendirmeyi beklemeden grafiğe geçiyor; kullanıcı
+ * arka arkaya iki sembole tıklayabiliyor. Toplu tarama sürerken backend meşgul
+ * olduğundan istekler sırasız dönebiliyor ve geç dönen ESKİ sembolün sonucu,
+ * yeni sembolün sinyallerinin üzerine yazılıyordu.
+ */
+let evaluateSeq = 0;
+
 export const strategyStore = {
   getState: (): StrategyState => currentState,
 
@@ -209,9 +220,13 @@ export const strategyStore = {
   // ─── Değerlendirme ────────────────────────────────────────────────────
 
   evaluateStrategy: async (id: string, params: EvaluateRequest): Promise<EvaluateResponse | null> => {
+    const seq = ++evaluateSeq;
     setState({ isEvaluating: true, error: null, evaluateResult: null });
     try {
       const result = await strategyApi.evaluateStrategy(id, params);
+      // Bu arada daha yeni bir değerlendirme başladıysa ya da sonuç temizlendiyse
+      // bu yanıt artık kimsenin beklediği şey değil.
+      if (seq !== evaluateSeq) return null;
       result.symbol = params.symbol;
       result.provider = params.provider;
       result.timeframe = params.timeframe;
@@ -225,6 +240,7 @@ export const strategyStore = {
       return result;
     } catch (err: unknown) {
       if (err instanceof SessionChangedError) return null;
+      if (seq !== evaluateSeq) return null;
       setState({ isEvaluating: false, error: errorMessage(err, 'Değerlendirme başarısız') });
       return null;
     }
@@ -312,7 +328,10 @@ export const strategyStore = {
   // ─── Değerlendirme Temizleme ─────────────────────────────────────────
 
   clearEvaluateResult: () => {
-    setState({ evaluateResult: null });
+    // Sürmekte olan bir değerlendirme varsa onun sonucu temizlenmiş grafiğe
+    // sonradan geri gelmesin.
+    evaluateSeq += 1;
+    setState({ evaluateResult: null, isEvaluating: false });
   },
 
   // ─── Hata Temizleme ───────────────────────────────────────────────────

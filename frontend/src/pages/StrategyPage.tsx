@@ -229,7 +229,7 @@ export default function StrategyPage({
     setShowEvalPanel(true);
   };
 
-  const handleNavigateToChartWithSymbol = async (
+  const handleNavigateToChartWithSymbol = (
     targetSymbol: string,
     targetProvider?: string,
     targetTimeframe?: string,
@@ -242,7 +242,15 @@ export default function StrategyPage({
     if (setProvider) setProvider(prov);
     if (setTimeframe) setTimeframe(tf);
 
-    // 1. Stratejiyi bu sembol için de tekli evaluate et (CandleChart üzerinde BUY/SELL sinyal oklarının görünmesi için)
+    // Stratejiyi bu sembol için de tekli değerlendir (CandleChart üzerinde
+    // BUY/SELL sinyal oklarının görünmesi için).
+    //
+    // BEKLENMEZ: grafiğe geçiş hemen olur, oklar sonuç gelince çizilir
+    // (CandleChart sonucu store'dan reaktif okuyor). Eskiden burada `await`
+    // vardı ve toplu tarama sürerken backend meşgul olduğu için "Grafikte
+    // Göster" taramanın bitmesini bekliyordu — tıklama hiçbir şey yapmıyor
+    // gibi görünüyordu. Arka arkaya tıklamalarda geç dönen eski sonucun yeniyi
+    // ezmemesini strategyStore'daki sıra numarası sağlar.
     if (activeStrategy) {
       const request: EvaluateRequest = {
         symbol: targetSymbol,
@@ -253,9 +261,9 @@ export default function StrategyPage({
         limit_bars: overrides?.limitBars ?? 1000,
         allow_short: overrides?.allowShort ?? Boolean(activeStrategy.allow_short),
       };
-      await strategyStore.evaluateStrategy(activeStrategy.id, request);
+      void strategyStore.evaluateStrategy(activeStrategy.id, request);
 
-      // 2. Stratejide kullanılan indikatörleri otomatik olarak grafik üzerinde aktif et
+      // Stratejide kullanılan indikatörleri otomatik olarak grafik üzerinde aktif et
       if (onEnableIndicators) {
         const keysToEnable: (keyof IndicatorsState)[] = [];
         const checkOperand = (op?: Operand) => {

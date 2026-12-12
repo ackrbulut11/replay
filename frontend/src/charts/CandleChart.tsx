@@ -394,7 +394,7 @@ export default function CandleChart({
 
 
   // Strateji sinyallerini grafik üzerinde oklar (BUY/SELL) olarak çizdir
-  const { evaluateResult } = useStrategyStore();
+  const { evaluateResult, isEvaluating } = useStrategyStore();
   const { trades: journalTrades } = useJournalStore();
   // Sinyallerin kaçının grafikte gerçekten işaretlendiği: henüz yüklenmemiş
   // (arka planda hâlâ getirilen) geçmiş mumlara denk gelen sinyaller çizilemez;
@@ -2952,6 +2952,18 @@ export default function CandleChart({
             <RotateCcw className={`w-3.5 h-3.5 ${replayState.isReplayActive ? 'text-warn-400' : 'text-accent-400'}`} />
             <span>Replay</span>
           </button>
+
+          {/* "Grafikte Göster" değerlendirmeyi beklemeden grafiğe geçiyor;
+              oklar gelene kadar bunun sürdüğü görünsün. */}
+          {isEvaluating && !evaluateResult && (
+            <div
+              data-testid="strategy-signals-pending"
+              className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg bg-accent-500/10 border border-accent-500/20 text-accent-400"
+            >
+              <Zap className="w-3.5 h-3.5 shrink-0 animate-pulse" />
+              <span>Sinyaller hesaplanıyor…</span>
+            </div>
+          )}
 
           {/* Strateji Sinyalleri Temizleme Rozeti */}
           {evaluateResult && Array.isArray(evaluateResult.signals) && (

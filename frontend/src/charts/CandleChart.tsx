@@ -26,7 +26,11 @@ import {
 } from './drawings/types';
 import type { Drawing, DrawingPoint, DrawingTool, DrawingEditOptions } from './drawings/types';
 import { logDrawingUsage } from '../services/chartAnalytics';
-import { calculateEMA, calculateRSI, calculateMACD, calculateBollingerBands } from '../utils/indicators';
+import { calculateEMA, calculateRSI, calculateMACD, calculateBollingerBands, warmupBars, type TimeValue } from '../utils/indicators';
+import { OptionsCache, SeriesFeeder, causalPrefixCount } from './seriesFeed';
+
+/** Gösterge noktasını çizgi serisi noktasına çevirir. */
+const toLinePoint = (d: TimeValue) => ({ time: d.time as Time, value: d.value });
 import type { IndicatorsState } from './IndicatorToolbar';
 import type { NavigationTab } from '../components/Sidebar';
 
@@ -743,6 +747,46 @@ export default function CandleChart({
     const maxIdx = Math.min(replayState.currentIndex, data.length - 1);
     return data.slice(0, Math.max(0, maxIdx + 1));
   }, [data, replayState.isReplayActive, replayState.currentIndex, replayState.targetTimestamp]);
+
+  // `visibleData` HER ZAMAN `data`'nın bir önekidir (tamamı, boş ya da
+  // `slice(0, k)`). Aşağıdaki seriler bu yüzden tam veri üzerinde bir kez
+  // kurulur ve görünen kısım yalnızca bir SAYI ile ifade edilir; replay
+  // adımında değişen tek şey bu sayıdır (bkz. seriesFeed.ts).
+  const visibleCount = visibleData.length;
+  const [seriesFeeder] = useState(() => new SeriesFeeder());
+  const [seriesOptions] = useState(() => new OptionsCache());
+
+  // Çakışan zaman damgaları temizlenmiş tam veri ve her önekte kaç mumun
+  // kaldığı (`keptAt[n]`: ilk n mumdan tekilleştirme sonrası kalan sayı).
+  // İlk geleni tutar — eskiden görünen veri üzerinde her adımda yapılan
+  // temizlikle aynı sonuç.
+  const chartSeriesData = useMemo(() => {
+    const unique: CandleData[] = [];
+    const keptAt = new Int32Array(data.length + 1);
+    const seenTimes = new Set<number>();
+    for (let i = 0; i < data.length; i++) {
+      const d = data[i];
+      if (!seenTimes.has(d.time)) {
+        seenTimes.add(d.time);
+        unique.push(d);
+      }
+      keptAt[i + 1] = unique.length;
+    }
+    const candles: CandlestickData<Time>[] = unique.map((d) => ({
+      time: d.time as Time,
+      open: d.open,
+      high: d.high,
+      low: d.low,
+      close: d.close,
+    }));
+    const volumes: HistogramData<Time>[] = unique.map((d) => ({
+      time: d.time as Time,
+      value: d.volume,
+      color: d.close >= d.open ? 'rgba(16, 185, 129, 0.65)' : 'rgba(239, 68, 68, 0.65)',
+    }));
+    const lines = unique.map((d) => ({ time: d.time as Time, value: d.close }));
+    return { unique, keptAt, candles, volumes, lines };
+  }, [data]);
 
   // Replay playback timer effect
   useEffect(() => {
@@ -2027,15 +2071,10 @@ export default function CandleChart({
     if (!candleSeriesRef.current || !volumeSeriesRef.current || !chartRef.current) return;
 
     if (visibleData && visibleData.length > 0) {
-      // Çakışan zaman damgalarını temizle
-      const uniqueData: typeof visibleData = [];
-      const seenTimes = new Set<number>();
-      for (const d of visibleData) {
-        if (!seenTimes.has(d.time)) {
-          seenTimes.add(d.time);
-          uniqueData.push(d);
-        }
-      }
+      // Çakışan zaman damgaları temizlenmiş görünen önek (tam veride bir kez
+      // hesaplandı, bkz. `chartSeriesData`).
+      const uniqueCount = chartSeriesData.keptAt[visibleCount];
+      const uniqueData = chartSeriesData.unique.slice(0, uniqueCount);
 
       const chart = chartRef.current;
       const currentRange = chart ? chart.timeScale().getVisibleLogicalRange() : null;
@@ -2057,30 +2096,15 @@ export default function CandleChart({
       prevVisibleLengthRef.current = currentLen;
       prevDataBoundsRef.current = { firstTime: newFirstTime, lastTime: newLastTime };
 
-      const candles: CandlestickData<Time>[] = uniqueData.map((d) => ({
-        time: d.time as Time,
-        open: d.open,
-        high: d.high,
-        low: d.low,
-        close: d.close,
-      }));
-
-      const volumeData: HistogramData<Time>[] = uniqueData.map((d) => ({
-        time: d.time as Time,
-        value: d.volume,
-        color: d.close >= d.open ? 'rgba(16, 185, 129, 0.65)' : 'rgba(239, 68, 68, 0.65)',
-      }));
-
-      candleSeriesRef.current.setData(candles);
-      volumeSeriesRef.current.setData(volumeData);
+      // Replay'de tek mum ilerlendiğinde yalnızca son mum `update` edilir;
+      // diğer durumlarda (sembol/dilim değişimi, geri sarma) tam `setData`.
+      const identity = <T,>(p: T) => p;
+      seriesFeeder.feed(candleSeriesRef.current, chartSeriesData.candles, uniqueCount, identity);
+      seriesFeeder.feed(volumeSeriesRef.current, chartSeriesData.volumes, uniqueCount, identity);
       primitiveRef.current?.setCandles(uniqueData);
 
       if (mainLineSeriesRef.current) {
-        const lineData = uniqueData.map((d) => ({
-          time: d.time as Time,
-          value: d.close,
-        }));
-        mainLineSeriesRef.current.setData(lineData);
+        seriesFeeder.feed(mainLineSeriesRef.current, chartSeriesData.lines, uniqueCount, identity);
       }
 
       // Re-apply strategy markers after series setData
@@ -2113,10 +2137,13 @@ export default function CandleChart({
         }
       }
     } else {
+      seriesFeeder.forget(candleSeriesRef.current);
+      seriesFeeder.forget(volumeSeriesRef.current);
       candleSeriesRef.current.setData([]);
       volumeSeriesRef.current.setData([]);
     }
-  }, [visibleData, replayState.isReplayActive]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleData, replayState.isReplayActive, chartSeriesData]);
 
   // ─── Kıyaslama Serileri ────────────────────────────────────────────────────
   //
@@ -2316,6 +2343,30 @@ export default function CandleChart({
     drawCompareSeriesRef.current = redraw;
   }, [compareState.items, visibleData, compareDataVersion, compareRangeKey]);
 
+  // Göstergeler TAM veri üzerinde, veri ya da ayar değiştiğinde BİR KEZ
+  // hesaplanır. Eskiden her replay adımında görünen önek üzerinde baştan
+  // hesaplanıyor (lejant için bir kez daha) ve bütün seriler setData ile
+  // yeniden kuruluyordu. Göstergeler nedensel olduğu için (i. değer yalnızca
+  // 0..i mumlarına bağlı) tam sonucun öneki, önek üzerindeki hesapla BİREBİR
+  // aynıdır; gelecek mumlar görünen hiçbir noktayı etkilemez (bkz.
+  // `causalPrefixCount`). Gizli (göz simgesi) göstergeler de hesaplanır —
+  // eskiden de öyleydi, seri yalnızca görünmez yapılıyor.
+  const fullIndicators = useMemo(() => ({
+    ema20: indicators.ema20 ? calculateEMA(data, indicatorSettings.ema20.period) : null,
+    ema50: indicators.ema50 ? calculateEMA(data, indicatorSettings.ema50.period) : null,
+    ema100: indicators.ema100 ? calculateEMA(data, indicatorSettings.ema100.period) : null,
+    ema200: indicators.ema200 ? calculateEMA(data, indicatorSettings.ema200.period) : null,
+    rsi: indicators.rsi ? calculateRSI(data, indicatorSettings.rsi.period) : null,
+    macd: indicators.macd
+      ? calculateMACD(data, indicatorSettings.macd.fastPeriod, indicatorSettings.macd.slowPeriod, indicatorSettings.macd.signalPeriod)
+      : null,
+    bb: indicators.bb ? calculateBollingerBands(data, indicatorSettings.bb.period, indicatorSettings.bb.stdDev) : null,
+  }), [data, indicators, indicatorSettings]);
+
+  /** Tam gösterge sonucunun görünen öneke düşen eleman sayısı. */
+  const prefixCount = (fullLength: number, warmup: number) =>
+    causalPrefixCount(fullLength, data.length, visibleCount, warmup);
+
   // Gösterge Hesaplamaları ve Seri Güncellemeleri (serileri oluşturur/kaldırır, verileri ayarlar)
   useEffect(() => {
     const chart = chartRef.current;
@@ -2335,13 +2386,13 @@ export default function CandleChart({
           title: '',
         });
       } else {
-        ema20Ref.current.applyOptions({
+        seriesOptions.apply(ema20Ref.current, {
           color: indicatorSettings.ema20.color,
           lineWidth: indicatorSettings.ema20.lineWidth as LineWidth,
         });
       }
-      const ema20 = calculateEMA(visibleData, indicatorSettings.ema20.period);
-      ema20Ref.current.setData(ema20.map(d => ({ time: d.time as Time, value: d.value })));
+      const ema20 = fullIndicators.ema20 ?? [];
+      seriesFeeder.feed(ema20Ref.current, ema20, prefixCount(ema20.length, indicatorSettings.ema20.period), toLinePoint);
     } else if (ema20Ref.current) {
       chart.removeSeries(ema20Ref.current);
       ema20Ref.current = null;
@@ -2359,13 +2410,13 @@ export default function CandleChart({
           title: '',
         });
       } else {
-        ema50Ref.current.applyOptions({
+        seriesOptions.apply(ema50Ref.current, {
           color: indicatorSettings.ema50.color,
           lineWidth: indicatorSettings.ema50.lineWidth as LineWidth,
         });
       }
-      const ema50 = calculateEMA(visibleData, indicatorSettings.ema50.period);
-      ema50Ref.current.setData(ema50.map(d => ({ time: d.time as Time, value: d.value })));
+      const ema50 = fullIndicators.ema50 ?? [];
+      seriesFeeder.feed(ema50Ref.current, ema50, prefixCount(ema50.length, indicatorSettings.ema50.period), toLinePoint);
     } else if (ema50Ref.current) {
       chart.removeSeries(ema50Ref.current);
       ema50Ref.current = null;
@@ -2383,13 +2434,13 @@ export default function CandleChart({
           title: '',
         });
       } else {
-        ema100Ref.current.applyOptions({
+        seriesOptions.apply(ema100Ref.current, {
           color: indicatorSettings.ema100.color,
           lineWidth: indicatorSettings.ema100.lineWidth as LineWidth,
         });
       }
-      const ema100 = calculateEMA(visibleData, indicatorSettings.ema100.period);
-      ema100Ref.current.setData(ema100.map(d => ({ time: d.time as Time, value: d.value })));
+      const ema100 = fullIndicators.ema100 ?? [];
+      seriesFeeder.feed(ema100Ref.current, ema100, prefixCount(ema100.length, indicatorSettings.ema100.period), toLinePoint);
     } else if (ema100Ref.current) {
       chart.removeSeries(ema100Ref.current);
       ema100Ref.current = null;
@@ -2407,13 +2458,13 @@ export default function CandleChart({
           title: '',
         });
       } else {
-        ema200Ref.current.applyOptions({
+        seriesOptions.apply(ema200Ref.current, {
           color: indicatorSettings.ema200.color,
           lineWidth: indicatorSettings.ema200.lineWidth as LineWidth,
         });
       }
-      const ema200 = calculateEMA(visibleData, indicatorSettings.ema200.period);
-      ema200Ref.current.setData(ema200.map(d => ({ time: d.time as Time, value: d.value })));
+      const ema200 = fullIndicators.ema200 ?? [];
+      seriesFeeder.feed(ema200Ref.current, ema200, prefixCount(ema200.length, indicatorSettings.ema200.period), toLinePoint);
     } else if (ema200Ref.current) {
       chart.removeSeries(ema200Ref.current);
       ema200Ref.current = null;
@@ -2473,24 +2524,24 @@ export default function CandleChart({
           title: '',
         });
       } else {
-        rsiRef.current.applyOptions({
+        seriesOptions.apply(rsiRef.current, {
           color: indicatorSettings.rsi.color,
           lineWidth: indicatorSettings.rsi.lineWidth as LineWidth,
         });
-        rsiPriceLinesRef.current.overbought?.applyOptions({
+        seriesOptions.apply(rsiPriceLinesRef.current.overbought, {
           price: indicatorSettings.rsi.overbought,
           color: indicatorSettings.rsi.overboughtColor,
         });
-        rsiPriceLinesRef.current.middle?.applyOptions({
+        seriesOptions.apply(rsiPriceLinesRef.current.middle, {
           color: indicatorSettings.rsi.middleColor,
         });
-        rsiPriceLinesRef.current.oversold?.applyOptions({
+        seriesOptions.apply(rsiPriceLinesRef.current.oversold, {
           price: indicatorSettings.rsi.oversold,
           color: indicatorSettings.rsi.oversoldColor,
         });
       }
-      const rsi = calculateRSI(visibleData, indicatorSettings.rsi.period);
-      rsiRef.current.setData(rsi.map(d => ({ time: d.time as Time, value: d.value })));
+      const rsi = fullIndicators.rsi ?? [];
+      seriesFeeder.feed(rsiRef.current, rsi, prefixCount(rsi.length, indicatorSettings.rsi.period), toLinePoint);
     } else if (rsiRef.current) {
       chart.removeSeries(rsiRef.current);
       rsiRef.current = null;
@@ -2512,28 +2563,28 @@ export default function CandleChart({
         for (const s of [macdHistRef.current, macdLineRef.current, macdSignalRef.current]) {
           if (s.getPane().paneIndex() !== macdPaneIndex) s.moveToPane(macdPaneIndex);
         }
-        macdLineRef.current.applyOptions({
+        seriesOptions.apply(macdLineRef.current, {
           color: indicatorSettings.macd.macdColor,
           lineWidth: indicatorSettings.macd.macdWidth as LineWidth,
         });
-        macdSignalRef.current.applyOptions({
+        seriesOptions.apply(macdSignalRef.current, {
           color: indicatorSettings.macd.signalColor,
           lineWidth: indicatorSettings.macd.signalWidth as LineWidth,
         });
       }
-      const macd = calculateMACD(
-        visibleData,
-        indicatorSettings.macd.fastPeriod,
-        indicatorSettings.macd.slowPeriod,
-        indicatorSettings.macd.signalPeriod
+      const macd = fullIndicators.macd ?? { macd: [], signal: [], histogram: [] };
+      const macdCount = prefixCount(
+        macd.macd.length,
+        warmupBars('MACD', indicatorSettings.macd.fastPeriod, indicatorSettings.macd.slowPeriod, indicatorSettings.macd.signalPeriod)
       );
-      macdHistRef.current.setData(macd.histogram.map(d => ({
+      const { histUpColor, histDownColor } = indicatorSettings.macd;
+      seriesFeeder.feed(macdHistRef.current, macd.histogram, macdCount, (d) => ({
         time: d.time as Time,
         value: d.value,
-        color: d.value >= 0 ? indicatorSettings.macd.histUpColor : indicatorSettings.macd.histDownColor,
-      })));
-      macdLineRef.current.setData(macd.macd.map(d => ({ time: d.time as Time, value: d.value })));
-      macdSignalRef.current.setData(macd.signal.map(d => ({ time: d.time as Time, value: d.value })));
+        color: d.value >= 0 ? histUpColor : histDownColor,
+      }));
+      seriesFeeder.feed(macdLineRef.current, macd.macd, macdCount, toLinePoint);
+      seriesFeeder.feed(macdSignalRef.current, macd.signal, macdCount, toLinePoint);
     } else {
       if (macdHistRef.current) { chart.removeSeries(macdHistRef.current); macdHistRef.current = null; }
       if (macdLineRef.current) { chart.removeSeries(macdLineRef.current); macdLineRef.current = null; }
@@ -2568,23 +2619,24 @@ export default function CandleChart({
           title: '',
         });
       } else {
-        bbUpperRef.current.applyOptions({
+        seriesOptions.apply(bbUpperRef.current, {
           color: indicatorSettings.bb.upperColor,
           lineWidth: indicatorSettings.bb.upperWidth as LineWidth,
         });
-        bbMiddleRef.current.applyOptions({
+        seriesOptions.apply(bbMiddleRef.current, {
           color: indicatorSettings.bb.middleColor,
           lineWidth: indicatorSettings.bb.middleWidth as LineWidth,
         });
-        bbLowerRef.current.applyOptions({
+        seriesOptions.apply(bbLowerRef.current, {
           color: indicatorSettings.bb.lowerColor,
           lineWidth: indicatorSettings.bb.lowerWidth as LineWidth,
         });
       }
-      const bb = calculateBollingerBands(visibleData, indicatorSettings.bb.period, indicatorSettings.bb.stdDev);
-      bbUpperRef.current.setData(bb.upper.map(d => ({ time: d.time as Time, value: d.value })));
-      bbMiddleRef.current.setData(bb.middle.map(d => ({ time: d.time as Time, value: d.value })));
-      bbLowerRef.current.setData(bb.lower.map(d => ({ time: d.time as Time, value: d.value })));
+      const bb = fullIndicators.bb ?? { upper: [], middle: [], lower: [] };
+      const bbCount = prefixCount(bb.middle.length, indicatorSettings.bb.period);
+      seriesFeeder.feed(bbUpperRef.current, bb.upper, bbCount, toLinePoint);
+      seriesFeeder.feed(bbMiddleRef.current, bb.middle, bbCount, toLinePoint);
+      seriesFeeder.feed(bbLowerRef.current, bb.lower, bbCount, toLinePoint);
     } else {
       if (bbUpperRef.current) { chart.removeSeries(bbUpperRef.current); bbUpperRef.current = null; }
       if (bbMiddleRef.current) { chart.removeSeries(bbMiddleRef.current); bbMiddleRef.current = null; }
@@ -2602,58 +2654,55 @@ export default function CandleChart({
     ];
     for (const [key, seriesList] of visibilityMap) {
       const visible = !hiddenIndicators[key];
-      for (const s of seriesList) s?.applyOptions({ visible });
+      for (const s of seriesList) seriesOptions.apply(s, { visible });
     }
-  }, [visibleData, indicators, indicatorSettings, hiddenIndicators]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleData, indicators, indicatorSettings, hiddenIndicators, fullIndicators]);
 
 
 
   const latestIndicatorValues = useMemo(() => {
     if (!visibleData || visibleData.length === 0) return {};
     const res: LegendValues = {};
+    // Lejant, görünen önekteki SON değeri gösterir — tam sonuçtan okunur,
+    // ayrıca hesaplanmaz.
+    const lastOf = (series: TimeValue[] | null, warmup: number): number | null => {
+      if (!series) return null;
+      const count = prefixCount(series.length, warmup);
+      return count > 0 ? series[count - 1].value : null;
+    };
 
-    if (indicators.ema20) {
-      const ema = calculateEMA(visibleData, indicatorSettings.ema20.period);
-      res.ema20 = ema.length > 0 ? ema[ema.length - 1].value : null;
-    }
-    if (indicators.ema50) {
-      const ema = calculateEMA(visibleData, indicatorSettings.ema50.period);
-      res.ema50 = ema.length > 0 ? ema[ema.length - 1].value : null;
-    }
-    if (indicators.ema100) {
-      const ema = calculateEMA(visibleData, indicatorSettings.ema100.period);
-      res.ema100 = ema.length > 0 ? ema[ema.length - 1].value : null;
-    }
-    if (indicators.ema200) {
-      const ema = calculateEMA(visibleData, indicatorSettings.ema200.period);
-      res.ema200 = ema.length > 0 ? ema[ema.length - 1].value : null;
-    }
-    if (indicators.bb) {
-      const bb = calculateBollingerBands(visibleData, indicatorSettings.bb.period, indicatorSettings.bb.stdDev);
-      if (bb.upper.length > 0) {
+    if (indicators.ema20) res.ema20 = lastOf(fullIndicators.ema20, indicatorSettings.ema20.period);
+    if (indicators.ema50) res.ema50 = lastOf(fullIndicators.ema50, indicatorSettings.ema50.period);
+    if (indicators.ema100) res.ema100 = lastOf(fullIndicators.ema100, indicatorSettings.ema100.period);
+    if (indicators.ema200) res.ema200 = lastOf(fullIndicators.ema200, indicatorSettings.ema200.period);
+    if (indicators.bb && fullIndicators.bb) {
+      const count = prefixCount(fullIndicators.bb.middle.length, indicatorSettings.bb.period);
+      if (count > 0) {
         res.bb = {
-          upper: bb.upper[bb.upper.length - 1].value,
-          middle: bb.middle[bb.middle.length - 1].value,
-          lower: bb.lower[bb.lower.length - 1].value,
+          upper: fullIndicators.bb.upper[count - 1].value,
+          middle: fullIndicators.bb.middle[count - 1].value,
+          lower: fullIndicators.bb.lower[count - 1].value,
         };
       }
     }
-    if (indicators.rsi) {
-      const rsi = calculateRSI(visibleData, indicatorSettings.rsi.period);
-      res.rsi = rsi.length > 0 ? rsi[rsi.length - 1].value : null;
-    }
-    if (indicators.macd) {
-      const macd = calculateMACD(visibleData, indicatorSettings.macd.fastPeriod, indicatorSettings.macd.slowPeriod, indicatorSettings.macd.signalPeriod);
-      if (macd.macd.length > 0) {
+    if (indicators.rsi) res.rsi = lastOf(fullIndicators.rsi, indicatorSettings.rsi.period);
+    if (indicators.macd && fullIndicators.macd) {
+      const count = prefixCount(
+        fullIndicators.macd.macd.length,
+        warmupBars('MACD', indicatorSettings.macd.fastPeriod, indicatorSettings.macd.slowPeriod, indicatorSettings.macd.signalPeriod)
+      );
+      if (count > 0) {
         res.macd = {
-          macd: macd.macd[macd.macd.length - 1].value,
-          signal: macd.signal[macd.signal.length - 1].value,
-          hist: macd.histogram[macd.histogram.length - 1].value,
+          macd: fullIndicators.macd.macd[count - 1].value,
+          signal: fullIndicators.macd.signal[count - 1].value,
+          hist: fullIndicators.macd.histogram[count - 1].value,
         };
       }
     }
     return res;
-  }, [visibleData, indicators, indicatorSettings]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleData, indicators, indicatorSettings, fullIndicators]);
 
 
   // --- PANE YERLEŞİMİ ---

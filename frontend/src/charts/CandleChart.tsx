@@ -29,6 +29,34 @@ import { logDrawingUsage } from '../services/chartAnalytics';
 import { calculateEMA, calculateRSI, calculateMACD, calculateBollingerBands, warmupBars, type TimeValue } from '../utils/indicators';
 import { OptionsCache, SeriesFeeder, causalPrefixCount } from './seriesFeed';
 
+interface AlarmOverlay {
+  id: string;
+  y: number;
+  symbol: string;
+  condSym: string;
+  val: string;
+}
+
+/** İki alarm katmanı listesi aynı mı (sıra dahil)? */
+function sameAlarmOverlays(a: AlarmOverlay[], b: AlarmOverlay[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (x.id !== y.id || x.y !== y.y || x.symbol !== y.symbol || x.condSym !== y.condSym || x.val !== y.val) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** İki sayı sözlüğü aynı mı? */
+function sameNumberRecord(a: Record<string, number>, b: Record<string, number>): boolean {
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((k) => Object.is(a[k], b[k]));
+}
+
 /** Gösterge noktasını çizgi serisi noktasına çevirir. */
 const toLinePoint = (d: TimeValue) => ({ time: d.time as Time, value: d.value });
 import type { IndicatorsState } from './IndicatorToolbar';
@@ -244,6 +272,8 @@ export default function CandleChart({
   const [compareDataVersion, setCompareDataVersion] = useState(0);
   /** Lejantta gösterilen yüzdesel değişim (pencerenin ilk mumuna göre). */
   const [compareStats, setCompareStats] = useState<Record<string, number>>({});
+  // Son verilen değer; değişmediyse setState çağrılmaz (bkz. alarmOverlaysRef).
+  const compareStatsRef = useRef<Record<string, number>>({});
   const [compareLoadingIds, setCompareLoadingIds] = useState<string[]>([]);
   /** Görünür aralık kaydırıldığında/yakınlaştırıldığında kıyas çizgilerini
    *  yeniden hesaplayan fonksiyona en güncel referans (chart kurulumunda bir
@@ -386,7 +416,20 @@ export default function CandleChart({
   const [isHoveringPlusButton, setIsHoveringPlusButton] = useState(false);
 
   const [currentCrosshairY, setCurrentCrosshairY] = useState<number | null>(null);
-  const [alarmOverlays, setAlarmOverlays] = useState<Array<{ id: string; y: number; symbol: string; condSym: string; val: string }>>([]);
+  const [alarmOverlays, setAlarmOverlays] = useState<AlarmOverlay[]>([]);
+  // Son verilen alarm katmanları ve crosshair Y'si. Crosshair işleyicisi
+  // (grafik bir kez kurulurken abone olur) güncel listeyi buradan okur; ayrıca
+  // değer DEĞİŞMEDİYSE setState hiç çağrılmaz.
+  //
+  // Neden ref ile karşılaştırma, fonksiyonel güncelleme değil: replay'de her
+  // seri güncellemesi kütüphanenin crosshair olayını eşzamanlı tetikliyor ve
+  // bu çağrılar efektlerin İÇİNDE oluyor. Değer aynı olsa bile çağrılan her
+  // setState React'te "efekt içinde güncelleme planlandı" diye sayılıyor
+  // (eager bailout bir önceki render'dan kalan şeritler yüzünden çoğu zaman
+  // devreye girmiyor); art arda ~50 replay adımında React "Maximum update
+  // depth exceeded" uyarısı veriyordu.
+  const alarmOverlaysRef = useRef<AlarmOverlay[]>([]);
+  const crosshairYStateRef = useRef<number | null>(null);
   const updateAlarmOverlaysRef = useRef<(() => void) | null>(null);
 
   // İşaret etiketleri iki basamak: kripto/forex için dört basamak
@@ -404,6 +447,14 @@ export default function CandleChart({
   // (arka planda hâlâ getirilen) geçmiş mumlara denk gelen sinyaller çizilemez;
   // rozette toplamla birlikte gösterilerek "sinyal sayısı tutmuyor" kafa karışıklığı önlenir.
   const [shownSignalCount, setShownSignalCount] = useState<number>(0);
+  // İşaretler her replay adımında (efekt içinde) yeniden uygulanıyor; sayı
+  // değişmediyse setState çağrılmaz (bkz. alarmOverlaysRef açıklaması).
+  const shownSignalCountRef = useRef(0);
+  const setShownSignalCountIfChanged = useCallback((count: number) => {
+    if (shownSignalCountRef.current === count) return;
+    shownSignalCountRef.current = count;
+    setShownSignalCount(count);
+  }, []);
 
   /**
    * Manuel işlemlerin giriş/çıkış işaretleri.
@@ -507,7 +558,7 @@ export default function CandleChart({
     };
 
     if (!evaluateResult || !Array.isArray(evaluateResult.signals) || evaluateResult.signals.length === 0) {
-      setShownSignalCount(0);
+      setShownSignalCountIfChanged(0);
       try {
         setMarkers([]);
       } catch {}
@@ -518,7 +569,7 @@ export default function CandleChart({
 
     // Sembol kontrolü
     if (evaluateResult.symbol && symbol && evaluateResult.symbol.toUpperCase() !== symbol.toUpperCase()) {
-      setShownSignalCount(0);
+      setShownSignalCountIfChanged(0);
       try {
         setMarkers([]);
       } catch {}
@@ -596,7 +647,7 @@ export default function CandleChart({
           `(henüz yüklenmemiş ya da yüklü aralığın dışında kalan mumlara denk geliyor).`
       );
     }
-    setShownSignalCount(markers.length);
+    setShownSignalCountIfChanged(markers.length);
 
     try {
       setMarkers(markers);
@@ -1755,10 +1806,19 @@ export default function CandleChart({
 
     chart.subscribeCrosshairMove((param) => {
       updateAlarmOverlaysRef.current?.();
-      if (param.point) {
-        setCurrentCrosshairY(param.point.y);
-      } else {
-        setCurrentCrosshairY(null);
+      // Crosshair Y'si yalnızca alarm çizgilerinin "yakınlık" vurgusunda
+      // kullanılıyor. Eskiden alarm olmasa da her fare hareketinde (ve
+      // replay'de her seri güncellemesinde — kütüphane crosshair'i o an
+      // yeniden hesaplıyor) durum güncelleniyor, 3.700 satırlık bu bileşen
+      // baştan render ediliyordu; hızlı replay adımlarında React "Maximum
+      // update depth exceeded" uyarısı veriyordu.
+      const nextCrosshairY = param.point ? param.point.y : null;
+      if (
+        (nextCrosshairY === null || alarmOverlaysRef.current.length > 0) &&
+        crosshairYStateRef.current !== nextCrosshairY
+      ) {
+        crosshairYStateRef.current = nextCrosshairY;
+        setCurrentCrosshairY(nextCrosshairY);
       }
 
       if (isHoveringPlusButtonRef.current) {
@@ -2336,7 +2396,14 @@ export default function CandleChart({
         }
       });
 
-      setCompareStats(stats);
+      // Değişmediyse önceki nesne korunur. Bu efekt replay'in her adımında
+      // çalışıyor; kıyaslama sembolü yokken bile her seferinde yeni bir `{}`
+      // vermek bileşeni bir kez daha render ettiriyor ve art arda adımlarda
+      // React'in "Maximum update depth exceeded" uyarısını tetikliyordu.
+      if (!sameNumberRecord(compareStatsRef.current, stats)) {
+        compareStatsRef.current = stats;
+        setCompareStats(stats);
+      }
     };
 
     redraw();
@@ -2729,7 +2796,10 @@ export default function CandleChart({
   const updateAlarmOverlays = useCallback(() => {
     const mainSeries = candleSeriesRef.current || mainLineSeriesRef.current;
     if (!mainSeries) {
-      setAlarmOverlays([]);
+      if (alarmOverlaysRef.current.length > 0) {
+        alarmOverlaysRef.current = [];
+        setAlarmOverlays([]);
+      }
       return;
     }
 
@@ -2737,7 +2807,7 @@ export default function CandleChart({
       (a) => a.symbol.toUpperCase() === symbol.toUpperCase() && (a.status === 'ACTIVE' || a.status === 'TRIGGERED')
     );
 
-    const overlays: Array<{ id: string; y: number; symbol: string; condSym: string; val: string }> = [];
+    const overlays: AlarmOverlay[] = [];
 
     matchingAlerts.forEach((alert) => {
       let targetSeries: ISeriesApi<SeriesType> | null = mainSeries;
@@ -2769,6 +2839,11 @@ export default function CandleChart({
       }
     });
 
+    // Değişmediyse hiçbir şey yapılmaz: bu fonksiyon her crosshair
+    // hareketinde çağrılıyor ve her seferinde yeni bir dizi (alarm yokken
+    // bile `[]`) bileşeni boşuna yeniden render ettiriyordu.
+    if (sameAlarmOverlays(alarmOverlaysRef.current, overlays)) return;
+    alarmOverlaysRef.current = overlays;
     setAlarmOverlays(overlays);
   }, [alertState.alerts, symbol]);
 

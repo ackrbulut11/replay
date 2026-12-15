@@ -12,6 +12,8 @@ Frontend'deki `isAuthenticated` kontrolleri yalnızca istemci tarafı süslemeyd
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import logging
+import threading
+import time
 from typing import Optional, List, Dict
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -60,6 +62,34 @@ router = APIRouter(
 loader = shared_loader
 MAX_QUOTES_PER_REQUEST = 200
 
+# Fiyat tablosunda yüklenemeyen semboller bu kadar süre yeniden denenmez.
+#
+# İzleme listesi 15 sn'de bir `/quotes` atıyor. Yüklenemeyen bir sembol
+# (sağlayıcı hatası, kota, desteklenmeyen sembol) her seferinde yeniden
+# sağlayıcıya gidiyor ve bütün isteği ~1,5 sn bekletiyordu; sonuç yine boş
+# satırdı. Kayıt yalnızca bu uçta ve kısa süreli tutulur: loader'ın
+# "başarısız çağrı önbelleğe yazılmaz" kuralı değişmez, grafik ve testler
+# sembolü her zaman yeniden dener.
+QUOTE_FAILURE_TTL_SECONDS = 60.0
+_quote_failures: Dict[tuple, float] = {}
+_quote_failures_lock = threading.Lock()
+
+
+def _quote_recently_failed(key: tuple, now: float) -> bool:
+    with _quote_failures_lock:
+        failed_at = _quote_failures.get(key)
+        if failed_at is None:
+            return False
+        if now - failed_at >= QUOTE_FAILURE_TTL_SECONDS:
+            del _quote_failures[key]
+            return False
+        return True
+
+
+def _remember_quote_failure(key: tuple, now: float) -> None:
+    with _quote_failures_lock:
+        _quote_failures[key] = now
+
 @router.get("/symbols")
 def list_symbols(
     provider: Optional[str] = Query(None, description="Optional provider filter (binance, nasdaq, bist)")
@@ -102,6 +132,9 @@ def get_market_quotes(
         if len(parts) != 2:
             return {"provider": "", "symbol": item, "lastPrice": None, "change": None, "changePercent": None}
         provider, symbol = parts[0].lower(), parts[1].upper()
+        failure_key = (provider, symbol)
+        if _quote_recently_failed(failure_key, time.monotonic()):
+            return {"provider": provider, "symbol": symbol, "lastPrice": None, "change": None, "changePercent": None}
         try:
             df = loader.load_data(
                 provider_name=provider,
@@ -137,6 +170,7 @@ def get_market_quotes(
                 "changePercent": round(change_percent, 2)
             }
         except Exception:
+            _remember_quote_failure(failure_key, time.monotonic())
             return {
                 "provider": provider,
                 "symbol": symbol,

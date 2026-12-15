@@ -199,6 +199,9 @@ def calendar_stretch(provider_name: str, timeframe: str) -> float:
 class DataLoader:
     def __init__(self):
         self._locks = defaultdict(threading.Lock)
+        # Aynı (sağlayıcı, sembol, dilim) parçasının aynı anda iki kez
+        # indirilmesini önleyen kilitler (bkz. load_data).
+        self._fetch_locks = defaultdict(threading.Lock)
         self._global_lock = threading.Lock()
         
         # Proje kök dizin yolunu çözümlüyor
@@ -1165,160 +1168,271 @@ class DataLoader:
         )
 
         cache_path = self._get_cache_path(provider_name, symbol, timeframe)
+        cache_key = (provider_name, symbol, timeframe)
+
+        # Kilit düzeni (iki ayrı kilit):
+        #
+        #   - DOSYA kilidi yalnızca önbelleği okurken ve yazarken tutulur —
+        #     milisaniyeler. Eskiden sağlayıcı çağrısı da bu kilidin İÇİNDEYDİ:
+        #     `/quotes` BTCUSDT 1d'nin kuyruğunu çekerken aynı sembolün RAM'de
+        #     hazır duran grafiği 3–5 sn bekliyordu (perf logunda `ram_hits=1,
+        #     provider_calls=0` ama 4,8 sn). Önek derinleştirmesi gibi uzun bir
+        #     indirme de aynı sembolün bütün okuyucularını kilitliyordu.
+        #   - İNDİRME kilitleri (önek/sonek ayrı) aynı parçanın aynı anda iki
+        #     kez indirilmesini önler. Bekleyen ikinci istek kilidi alınca
+        #     kapsamayı yeniden kontrol eder; çoğunlukla ilkinin getirdiği
+        #     veriyle doğrudan döner.
+        plan = self._plan_load(
+            cache_path, cache_key, provider_name, timeframe, start_time, end_time
+        )
+        if plan["result"] is not None:
+            return plan["result"]
+
+        fetch_locks = []
+        if plan["cold"] or plan["need_prefix"]:
+            fetch_locks.append(self._get_fetch_lock(cache_key, "prefix"))
+        if plan["cold"] or plan["need_suffix"]:
+            fetch_locks.append(self._get_fetch_lock(cache_key, "suffix"))
+        for lock in fetch_locks:
+            lock.acquire()
+        try:
+            # Kilidi beklerken başka bir istek aynı parçayı indirmiş olabilir.
+            plan = self._plan_load(
+                cache_path, cache_key, provider_name, timeframe, start_time, end_time,
+                note_hits=False,
+            )
+            if plan["result"] is not None:
+                return plan["result"]
+            return self._fetch_and_merge(
+                plan, cache_path, cache_key, provider_name, symbol, timeframe,
+                start_time, end_time,
+            )
+        finally:
+            for lock in reversed(fetch_locks):
+                lock.release()
+
+    def _get_fetch_lock(self, cache_key: tuple, part: str) -> threading.Lock:
+        with self._global_lock:
+            return self._fetch_locks[(cache_key, part)]
+
+    def _read_cached_frame(
+        self, cache_path: str, cache_key: tuple, provider_name: str, timeframe: str,
+        note_hits: bool = True,
+    ) -> tuple[pd.DataFrame | None, float]:
+        """Önbellekteki çerçeveyi (RAM, yoksa parquet) ve dosya mtime'ını döndürür.
+
+        Dosya kilidi ÇAĞIRAN tarafından tutulmalıdır.
+        """
+        df = None
+        file_mtime = 0
+        # 1. Bellek İçi (RAM L1) Önbellek Kontrolü (0.1 ms)
+        if os.path.exists(cache_path):
+            file_mtime = os.path.getmtime(cache_path)
+            df = self._mem_cache_get(cache_key, file_mtime)
+            if df is not None:
+                if note_hits:
+                    note_cache_hit("ram")
+                return df, file_mtime
+
+            # RAM'de yoksa parquet dosyasından oku
+            try:
+                df = self._normalize_cached_frame(
+                    pd.read_parquet(cache_path), provider_name, timeframe
+                )
+                self._mem_cache_put(cache_key, file_mtime, df)
+                if note_hits:
+                    note_cache_hit("disk")
+            except Exception as e:
+                logger.warning("Parquet onbellegi okunamadi (%s): %s", cache_path, e)
+                df = None
+        return df, file_mtime
+
+    def _plan_load(
+        self, cache_path: str, cache_key: tuple, provider_name: str, timeframe: str,
+        start_time: datetime, end_time: datetime, note_hits: bool = True,
+    ) -> dict:
+        """Önbelleği okur ve isteğin karşılanıp karşılanmadığına karar verir.
+
+        Karşılanıyorsa `result` kırpılmış çerçevedir. Değilse neyin
+        indirilmesi gerektiğini söyler (`cold`, `need_prefix`, `need_suffix`).
+        Ağ çağrısı YAPMAZ; dosya kilidini yalnızca okuma süresince tutar.
+        """
+        plan = {
+            "result": None, "cold": False, "need_prefix": False, "need_suffix": False,
+            "df": None,
+        }
+        with self._get_file_lock(cache_path):
+            df, file_mtime = self._read_cached_frame(
+                cache_path, cache_key, provider_name, timeframe, note_hits
+            )
+
+        # 2. Önbellek yoksa API'den çekilecek
+        if df is None or df.empty:
+            plan["cold"] = True
+            return plan
+
+        # 3. Önbellek Var: Tazelik & Kapsama Kontrolü
+        cached_start = df['timestamp'].min()
+        cached_end = df['timestamp'].max()
+
+        needed_start = start_time
+        needed_end = end_time
+
+        # Başlangıç tarihi kapsanıyor mu? (Geriye dönük geçmiş verimiz yeterli mi?)
+        #
+        # Önbellek retention tavanına dayanmışsa "kapsanıyor" sayılır:
+        # elimizdeki en eski mum, SAKLAYABİLECEĞİMİZ en eski mumdur, daha
+        # fazlasını istemenin anlamı yoktur.
+        #
+        # Bu kontrol olmadan retention'ı aşan her istek sonsuz bir döngüye
+        # giriyordu: eksik önek indiriliyor, birleştiriliyor, _prune_to_retention
+        # tarafından hemen tekrar kırpılıyor, bir sonraki istekte yine eksik
+        # görünüyordu. Binance 1h'te /data'nın varsayılan aralığı 3 yıl =
+        # 26.280 mum, RETENTION_1H ise 20.000: her grafik yüklemesi ~6.300
+        # mumu (7 sayfa) yeniden indiriyordu. 1m'de tablo daha kötü:
+        # 182 gün = 262.080 mum, RETENTION_1M 100.000 -> istek başına 163 sayfa.
+        retention_limit = self._retention_limit(timeframe)
+        at_retention_cap = retention_limit is not None and len(df) >= retention_limit
+        has_start_covered = (
+            (needed_start >= cached_start)
+            or at_retention_cap
+            or self._known_start_floor(cache_key, cached_start)
+        )
+
+        # Bitiş tarihi kapsanıyor mu veya dosya son 5 dakika içinde güncellendi mi?
+        cache_age_seconds = time.time() - file_mtime
+        now = pd.Timestamp(utc_now())
+        delta = TIMEFRAME_DELTAS.get(timeframe, timedelta(days=1))
+        current_candle = cached_end + delta > now
+        fresh = cache_age_seconds < min(300, delta.total_seconds())
+        has_end_covered = (
+            (needed_end <= cached_end and (not current_candle or fresh))
+            or (fresh and cached_end <= needed_end <= cached_end + delta)
+            # Kuyruk az önce sağlayıcıya soruldu (yeni mum gelsin gelmesin):
+            # dosya tazeliğiyle AYNI süre boyunca kapsanmış sayılır.
+            or self._recent_end_check(cache_key, needed_end, delta)
+        )
+
+        # Eğer HEM geçmiş (başlangıç) HEM DE güncel (bitiş) verisi kapsanıyorsa, doğrudan önbellekten dön
+        if has_start_covered and has_end_covered:
+            plan["result"] = self._clip(df, needed_start, needed_end)
+            return plan
+
+        plan.update(
+            df=df,
+            need_prefix=not has_start_covered,
+            need_suffix=not has_end_covered,
+            cached_start=cached_start,
+            cached_end=cached_end,
+            current_candle=current_candle,
+            delta=delta,
+            now=now,
+        )
+        return plan
+
+    def _fetch_and_merge(
+        self, plan: dict, cache_path: str, cache_key: tuple, provider_name: str,
+        symbol: str, timeframe: str, start_time: datetime, end_time: datetime,
+    ) -> pd.DataFrame:
+        """Eksik parçaları sağlayıcıdan çeker (dosya kilidi DIŞINDA) ve birleştirip yazar."""
+        provider = self.get_provider(provider_name)
         file_lock = self._get_file_lock(cache_path)
 
-        # Sembol özelinde kilit kullanarak diğer sembollerin engellenmesini önlüyoruz
-        with file_lock:
-            df = None
-            file_mtime = 0
+        if plan["cold"]:
+            logger.info(
+                "Onbellek bos (%s:%s %s), saglayiciya gidiliyor",
+                provider_name, symbol, timeframe,
+            )
+            with timed_provider_call():
+                df = provider.fetch_ohlcv(symbol, timeframe, start_time, end_time)
+            # Bitişe kadar sorundu: kapalı piyasada boş kuyruk ardından
+            # gelen istekte yeniden sorulmasın.
+            self._end_checks[cache_key] = (self._clock(), pd.Timestamp(end_time))
 
-            cache_key = (provider_name, symbol, timeframe)
-
-            # 1. Bellek İçi (RAM L1) Önbellek Kontrolü (0.1 ms)
-            if os.path.exists(cache_path):
-                file_mtime = os.path.getmtime(cache_path)
-                df = self._mem_cache_get(cache_key, file_mtime)
-                if df is not None:
-                    note_cache_hit("ram")
-
-                # RAM'de yoksa parquet dosyasından oku
-                if df is None:
-                    try:
-                        df = self._normalize_cached_frame(
-                            pd.read_parquet(cache_path), provider_name, timeframe
-                        )
-                        self._mem_cache_put(cache_key, file_mtime, df)
-                        note_cache_hit("disk")
-                    except Exception as e:
-                        logger.warning("Parquet onbellegi okunamadi (%s): %s", cache_path, e)
-                        df = None
-
-            # 2. Önbellek yoksa API'den çek
-            if df is None or df.empty:
-                logger.info(
-                    "Onbellek bos (%s:%s %s), saglayiciya gidiliyor",
-                    provider_name, symbol, timeframe,
+            if not df.empty:
+                # Taze veri de önbellekten okunan veriyle AYNI normalizasyondan
+                # geçer. Eskiden bu dal yalnızca günlük dilimleri normalize
+                # ediyordu; forex open/hacim düzeltmesi ilk yüklemede
+                # uygulanmıyor, ikinci yüklemede (parquet'ten okurken)
+                # uygulanıyordu — aynı sembol ilk ve sonraki isteklerde
+                # FARKLI mumlar döndürüyordu.
+                df = self._prune_to_retention(
+                    self._normalize_cached_frame(df, provider_name, timeframe), timeframe
                 )
-                provider = self.get_provider(provider_name)
-                with timed_provider_call():
-                    df = provider.fetch_ohlcv(symbol, timeframe, start_time, end_time)
-                # Bitişe kadar sorundu: kapalı piyasada boş kuyruk ardından
-                # gelen istekte yeniden sorulmasın.
-                self._end_checks[cache_key] = (self._clock(), pd.Timestamp(end_time))
-
-                if not df.empty:
-                    # Taze veri de önbellekten okunan veriyle AYNI normalizasyondan
-                    # geçer. Eskiden bu dal yalnızca günlük dilimleri normalize
-                    # ediyordu; forex open/hacim düzeltmesi ilk yüklemede
-                    # uygulanmıyor, ikinci yüklemede (parquet'ten okurken)
-                    # uygulanıyordu — aynı sembol ilk ve sonraki isteklerde
-                    # FARKLI mumlar döndürüyordu.
-                    df = self._prune_to_retention(
-                        self._normalize_cached_frame(df, provider_name, timeframe), timeframe
-                    )
+                with file_lock:
                     os.makedirs(os.path.dirname(cache_path), exist_ok=True)
                     df.to_parquet(cache_path, index=False)
                     file_mtime = os.path.getmtime(cache_path)
                     self._mem_cache_put(cache_key, file_mtime, df)
-                # Diğer dönüş yolları gibi istenen aralığa kırpılır: sağlayıcı
-                # istenenden geniş bir aralık döndürebiliyor.
-                return self._clip(df, start_time, end_time)
+            # Diğer dönüş yolları gibi istenen aralığa kırpılır: sağlayıcı
+            # istenenden geniş bir aralık döndürebiliyor.
+            return self._clip(df, start_time, end_time)
 
-            # 3. Önbellek Var: Tazelik & Kapsama Kontrolü
-            cached_start = df['timestamp'].min()
-            cached_end = df['timestamp'].max()
+        df = plan["df"]
+        cached_start = plan["cached_start"]
+        cached_end = plan["cached_end"]
+        needed_start = start_time
+        needed_end = end_time
+        delta = plan["delta"]
+        now = plan["now"]
 
-            needed_start = start_time
-            needed_end = end_time
+        # 4. Gerekirse sadece eksik parçayı dış API'den tamamla
+        df_before = pd.DataFrame()
+        df_after = pd.DataFrame()
 
-            # Başlangıç tarihi kapsanıyor mu? (Geriye dönük geçmiş verimiz yeterli mi?)
-            #
-            # Önbellek retention tavanına dayanmışsa "kapsanıyor" sayılır:
-            # elimizdeki en eski mum, SAKLAYABİLECEĞİMİZ en eski mumdur, daha
-            # fazlasını istemenin anlamı yoktur.
-            #
-            # Bu kontrol olmadan retention'ı aşan her istek sonsuz bir döngüye
-            # giriyordu: eksik önek indiriliyor, birleştiriliyor, _prune_to_retention
-            # tarafından hemen tekrar kırpılıyor, bir sonraki istekte yine eksik
-            # görünüyordu. Binance 1h'te /data'nın varsayılan aralığı 3 yıl =
-            # 26.280 mum, RETENTION_1H ise 20.000: her grafik yüklemesi ~6.300
-            # mumu (7 sayfa) yeniden indiriyordu. 1m'de tablo daha kötü:
-            # 182 gün = 262.080 mum, RETENTION_1M 100.000 -> istek başına 163 sayfa.
-            retention_limit = self._retention_limit(timeframe)
-            at_retention_cap = retention_limit is not None and len(df) >= retention_limit
-            has_start_covered = (
-                (needed_start >= cached_start)
-                or at_retention_cap
-                or self._known_start_floor(cache_key, cached_start)
-            )
-            
-            # Bitiş tarihi kapsanıyor mu veya dosya son 5 dakika içinde güncellendi mi?
-            cache_age_seconds = time.time() - file_mtime
-            now = pd.Timestamp(utc_now())
-            delta = TIMEFRAME_DELTAS.get(timeframe, timedelta(days=1))
-            current_candle = cached_end + delta > now
-            fresh = cache_age_seconds < min(300, delta.total_seconds())
-            has_end_covered = (
-                (needed_end <= cached_end and (not current_candle or fresh))
-                or (fresh and cached_end <= needed_end <= cached_end + delta)
-                # Kuyruk az önce sağlayıcıya soruldu (yeni mum gelsin gelmesin):
-                # dosya tazeliğiyle AYNI süre boyunca kapsanmış sayılır.
-                or self._recent_end_check(cache_key, needed_end, delta)
-            )
-            
-            # Eğer HEM geçmiş (başlangıç) HEM DE güncel (bitiş) verisi kapsanıyorsa, doğrudan önbellekten dön
-            if has_start_covered and has_end_covered:
-                return self._clip(df, needed_start, needed_end)
+        # Retention tavanındaysak önek indirmek boşunadır: gelen mumlar
+        # birleştirmeden hemen sonra tekrar kırpılırdı.
+        if plan["need_prefix"]:
+            try:
+                with timed_provider_call():
+                    df_before = provider.fetch_ohlcv(
+                        symbol, timeframe, needed_start, cached_start
+                    )
+                # Önbellekteki ilk mumdan ÖNCE hiç mum yoksa sağlayıcının
+                # geçmişi burada başlıyor. Yalnızca BOŞ cevapta kaydedilir:
+                # kısmi bir cevap sayfalama/kaynak sınırı olabilir.
+                if df_before.empty or not (
+                    pd.to_datetime(df_before["timestamp"]) < cached_start
+                ).any():
+                    df_before = pd.DataFrame()
+                    self._start_floors[cache_key] = (self._clock(), cached_start)
+            except Exception as e:
+                logger.warning("Onek verisi cekilemedi (%s %s): %s", symbol, timeframe, e)
 
-            # 4. Gerekirse sadece eksik parçayı dış API'den tamamla
-            provider = self.get_provider(provider_name)
-            df_before = pd.DataFrame()
-            df_after = pd.DataFrame()
-            
-            # Retention tavanındaysak önek indirmek boşunadır: gelen mumlar
-            # birleştirmeden hemen sonra tekrar kırpılırdı.
-            if not has_start_covered:
-                try:
-                    with timed_provider_call():
-                        df_before = provider.fetch_ohlcv(
-                            symbol, timeframe, needed_start, cached_start
-                        )
-                    # Önbellekteki ilk mumdan ÖNCE hiç mum yoksa sağlayıcının
-                    # geçmişi burada başlıyor. Yalnızca BOŞ cevapta kaydedilir:
-                    # kısmi bir cevap sayfalama/kaynak sınırı olabilir.
-                    if df_before.empty or not (
-                        pd.to_datetime(df_before["timestamp"]) < cached_start
-                    ).any():
-                        df_before = pd.DataFrame()
-                        self._start_floors[cache_key] = (self._clock(), cached_start)
-                except Exception as e:
-                    logger.warning("Onek verisi cekilemedi (%s %s): %s", symbol, timeframe, e)
-                    
-            if not has_end_covered:
-                try:
-                    refresh_start = cached_end
-                    refresh_end = needed_end
-                    if current_candle:
-                        refresh_start = max(needed_start, cached_end - delta)
-                        refresh_end = max(needed_end, min(now, cached_end + delta))
-                    with timed_provider_call():
-                        df_after = provider.fetch_ohlcv(
-                            symbol, timeframe, refresh_start, refresh_end
-                        )
-                    # Hata yoksa kaydedilir: hata durumunda bir sonraki istek
-                    # yeniden denemeli.
-                    self._end_checks[cache_key] = (self._clock(), pd.Timestamp(refresh_end))
-                except Exception as e:
-                    logger.warning("Sonek verisi cekilemedi (%s %s): %s", symbol, timeframe, e)
-                    
-            if not df_before.empty or not df_after.empty:
+        if plan["need_suffix"]:
+            try:
+                refresh_start = cached_end
+                refresh_end = needed_end
+                if plan["current_candle"]:
+                    refresh_start = max(needed_start, cached_end - delta)
+                    refresh_end = max(needed_end, min(now, cached_end + delta))
+                with timed_provider_call():
+                    df_after = provider.fetch_ohlcv(
+                        symbol, timeframe, refresh_start, refresh_end
+                    )
+                # Hata yoksa kaydedilir: hata durumunda bir sonraki istek
+                # yeniden denemeli.
+                self._end_checks[cache_key] = (self._clock(), pd.Timestamp(refresh_end))
+            except Exception as e:
+                logger.warning("Sonek verisi cekilemedi (%s %s): %s", symbol, timeframe, e)
+
+        if not df_before.empty or not df_after.empty:
+            with file_lock:
+                # İndirme sürerken önbelleğe başka bir parça yazılmış olabilir
+                # (ör. önek indirilirken kuyruk tazelendi): birleştirme EN GÜNCEL
+                # önbellek üzerine yapılır ki o parça kaybolmasın.
+                current, _ = self._read_cached_frame(
+                    cache_path, cache_key, provider_name, timeframe, note_hits=False
+                )
+                base = current if current is not None and not current.empty else df
+
                 dfs_to_concat = []
                 if not df_before.empty:
                     dfs_to_concat.append(df_before)
-                dfs_to_concat.append(df)
+                dfs_to_concat.append(base)
                 if not df_after.empty:
                     dfs_to_concat.append(df_after)
-                    
+
                 # Birleştirilmiş veri de aynı normalizasyondan geçer (yukarıdaki
                 # gerekçe): aksi halde `/data` birleştirilmiş ham veriyi,
                 # `/window` parquet'ten normalize edilmiş veriyi döndürüyordu.
@@ -1338,12 +1452,12 @@ class DataLoader:
                     self._mem_cache_put(cache_key, file_mtime, df_combined)
                 except Exception as e:
                     logger.warning("Birlestirilmis veri onbellege yazilamadi: %s", e)
-                # Yazma başarısız olsa bile birleştirilmiş veri DÖNDÜRÜLÜR:
-                # eksik parça zaten indirildi, çağırana yarım veri vermenin
-                # anlamı yok.
-                df = df_combined
+            # Yazma başarısız olsa bile birleştirilmiş veri DÖNDÜRÜLÜR:
+            # eksik parça zaten indirildi, çağırana yarım veri vermenin
+            # anlamı yok.
+            df = df_combined
 
-            return self._clip(df, needed_start, needed_end)
+        return self._clip(df, needed_start, needed_end)
 
 
 # ─── Paylaşılan örnek ────────────────────────────────────────────────────────

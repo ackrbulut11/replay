@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from typing import Union
 
+import numpy as np
 import pandas as pd
 
 from app.engines.execution import (
@@ -25,7 +26,13 @@ from app.engines.execution import (
     net_pnl_percent,
 )
 from app.indicators.registry import IndicatorRegistry
-from app.rules.evaluator import RuleEvaluator, iter_conditions, iter_operands, resolve_parameter
+from app.rules.evaluator import (
+    RuleEvaluator,
+    enable_array_mode,
+    iter_conditions,
+    iter_operands,
+    resolve_parameter,
+)
 from app.rules.strategy_models import SignalType
 
 
@@ -238,7 +245,10 @@ class RuleEngine:
         # serisi (isim+period başına) yalnızca bir kez hesaplanıp burada
         # önbelleğe alınır — aksi halde her bar için tüm seri yeniden
         # hesaplanır (O(n) yerine O(n^2), bkz. IndicatorRegistry.get_value).
-        indicator_cache: dict = {}
+        #
+        # Dizi modu: operandlar ilk kullanımda bütün barlar için bir kez
+        # çözülür, sonraki barlar O(1) okunur (bkz. evaluator `ARRAY_MODE_KEY`).
+        indicator_cache: dict = enable_array_mode({})
 
         bar_delay = RuleEngine._resolve_bar_delay(strategy, effective_params)
         costs = ExecutionCosts.from_strategy(strategy, effective_params)
@@ -353,12 +363,22 @@ class RuleEngine:
             item["opening_stop_price"] = last_entry_stop_price
             signals.append(item)
 
+        # Fiyat ve zaman sütunları döngüden ÖNCE düz listelere çevrilir. Eskiden
+        # her bar için `df.iloc[i][sütun]` beş kez çağrılıyordu; pandas her
+        # çağrıda bütün satırı bir Series olarak kuruyor, test süresinin
+        # ~%75'i buraya gidiyordu (20.000 bar: 13,6 sn).
+        closes = RuleEngine._float_column(df, close_col)
+        highs = RuleEngine._float_column(df, high_col)
+        lows = RuleEngine._float_column(df, low_col)
+        opens = RuleEngine._float_column(df, open_col)
+        timestamps = RuleEngine._bar_timestamps(df)
+
         for i in range(start_index, end_index + 1):
-            close_price = float(df.iloc[i][close_col]) if close_col else 0.0
-            high_price = float(df.iloc[i][high_col]) if high_col else close_price
-            low_price = float(df.iloc[i][low_col]) if low_col else close_price
-            open_price = float(df.iloc[i][open_col]) if open_col else close_price
-            timestamp = RuleEngine._bar_timestamp(df, i)
+            close_price = closes[i] if closes is not None else 0.0
+            high_price = highs[i] if highs is not None else close_price
+            low_price = lows[i] if lows is not None else close_price
+            open_price = opens[i] if opens is not None else close_price
+            timestamp = timestamps[i] if timestamps is not None else RuleEngine._bar_timestamp(df, i)
 
             # ─── 1. Bekleyen sinyalin gerçekleşmesi ───────────────────────
             # Önceki mumun kapanışında üretilen emir, bu mumun AÇILIŞINDAN
@@ -513,6 +533,36 @@ class RuleEngine:
             signals[-1]["position_open"] = position_state.upper()
 
         return signals
+
+    @staticmethod
+    def _float_column(df: pd.DataFrame, column) -> list[float] | None:
+        """Bir sütunu Python float listesine çevirir; sütun yoksa None.
+
+        `float(df.iloc[i][sütun])` ile aynı değerleri verir (değerler önce
+        float'a çevrilip sonra listeye alınır).
+        """
+        if column is None:
+            return None
+        return [float(v) for v in df[column].tolist()]
+
+    @staticmethod
+    def _bar_timestamps(df: pd.DataFrame) -> list[int] | None:
+        """Bütün barların unix saniyesi — `_bar_timestamp`'in toplu hâli.
+
+        Yalnızca eksiksiz, saat dilimsiz bir `timestamp` datetime sütunu için
+        hesaplanır; diğer biçimlerde None döner ve çağıran bar başına
+        `_bar_timestamp`'e düşer (davranış aynı kalsın diye).
+        """
+        if "timestamp" not in df.columns:
+            return None
+        series = df["timestamp"]
+        if not pd.api.types.is_datetime64_dtype(series) or series.isna().any():
+            return None
+        nanos = pd.DatetimeIndex(series).asi8
+        # `int(Timestamp.timestamp())` sıfıra doğru yuvarlar; 1970 öncesi
+        # kesirli saniyelerde taban bölme farklı sonuç verirdi.
+        seconds = np.where(nanos >= 0, nanos // 1_000_000_000, -((-nanos) // 1_000_000_000))
+        return seconds.tolist()
 
     @staticmethod
     def _bar_timestamp(df: pd.DataFrame, bar_index: int) -> int:

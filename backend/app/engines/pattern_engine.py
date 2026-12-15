@@ -24,7 +24,7 @@ from typing import Union
 import pandas as pd
 
 from app.rules.engine import RuleEngine
-from app.rules.evaluator import RuleEvaluator
+from app.rules.evaluator import RuleEvaluator, enable_array_mode
 
 # Tek bir aramadan dönebilecek en fazla bölge. Sınır, "her bar eşleşiyor" gibi
 # çok geniş bir koşulun (ör. `close > 0`) yanıtı ve arayüzü boğmasını önler;
@@ -107,8 +107,9 @@ def search(
     open_start: int | None = None
     open_conditions: list[str] = []
     # Aynı df üzerinde bar-bar dönüldüğü için indikatör serileri bir kez
-    # hesaplanıp paylaşılır (bkz. IndicatorRegistry.get_value cache).
-    cache: dict = {}
+    # hesaplanıp paylaşılır; dizi modunda operandlar da bir kez çözülür
+    # (bkz. evaluator `ARRAY_MODE_KEY`).
+    cache: dict = enable_array_mode({})
 
     def close_region(end_i: int) -> None:
         nonlocal open_start, region_count

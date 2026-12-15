@@ -35,7 +35,7 @@ import os
 import sys
 import threading
 import time
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -84,13 +84,24 @@ class RequestPerf:
 # yazmak zorunda kalmasın diye böyle.
 
 
+# Bir istek kendi içinde iş parçacığı havuzu açabiliyor (`/market/quotes`
+# sembolleri paralel yükler). O iş parçacıkları aynı kaydı güncellediğinde
+# `+=` atomik değildir; sayaçlar bu kilitle artırılır.
+_counter_lock = threading.Lock()
+
+
 def note_provider_call(seconds: float) -> None:
-    """Sağlayıcıya çıkılan bir çağrıyı ve süresini kaydeder."""
+    """Sağlayıcıya çıkılan bir çağrıyı ve süresini kaydeder.
+
+    Paralel çağrılarda süreler TOPLANIR; sağlayıcı payı bu yüzden isteğin
+    duvar saati süresini aşabilir (16 sembol × 1 sn = 16 sn "sağlayıcı").
+    """
     record = _current.get()
     if record is None:
         return
-    record.provider_calls += 1
-    record.provider_seconds += seconds
+    with _counter_lock:
+        record.provider_calls += 1
+        record.provider_seconds += seconds
 
 
 def note_cache_hit(source: str) -> None:
@@ -98,10 +109,33 @@ def note_cache_hit(source: str) -> None:
     record = _current.get()
     if record is None:
         return
-    if source == "ram":
-        record.ram_hits += 1
-    else:
-        record.disk_hits += 1
+    with _counter_lock:
+        if source == "ram":
+            record.ram_hits += 1
+        else:
+            record.disk_hits += 1
+
+
+def carry_request_context(fn):
+    """`fn`'i, ÇAĞRILDIĞI istek bağlamını taşıyarak başka iş parçacığında çalıştırır.
+
+    `ThreadPoolExecutor` görevleri boş bir bağlamla başlar: istek kaydı orada
+    görünmez ve veri katmanının haberleri kaybolur. `/market/quotes` bu yüzden
+    sağlayıcıya çıktığı hâlde logda "sağlayıcı payı %0" görünüyordu.
+
+        executor.map(carry_request_context(fetch_one), items)
+
+    Bağlam, sarmalayıcının KURULDUĞU iş parçacığında yakalanır; her görev
+    onun ayrı bir kopyasında çalışır (aynı `Context` iki iş parçacığında aynı
+    anda çalıştırılamaz). Kopyalar aynı kayıt nesnesini işaret ettiği için
+    sayaçlar tek yerde birikir.
+    """
+    parent = copy_context()
+
+    def run(*args, **kwargs):
+        return parent.copy().run(fn, *args, **kwargs)
+
+    return run
 
 
 def note_rows(count: int) -> None:

@@ -122,6 +122,29 @@ class TestSayaclar(unittest.TestCase):
         self.assertEqual(record.rows, 1500)
         self.assertEqual(record.notes, ["en eskiye çekildi"])
 
+    def test_is_parcacigi_havuzunda_baglam_tasinir(self):
+        # `/market/quotes` sembolleri paralel yüklüyor; baglam tasinmadan
+        # saglayici cagrilari logda hic gorunmuyordu ("saglayici payi %0").
+        from concurrent.futures import ThreadPoolExecutor
+
+        def one(_):
+            perf.note_provider_call(0.01)
+            perf.note_cache_hit("ram")
+
+        record = perf.RequestPerf()
+        token = perf._current.set(record)
+        try:
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                list(pool.map(perf.carry_request_context(one), range(40)))
+            # Karsilastirma: tasinmazsa hicbiri sayilmaz.
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                list(pool.map(one, range(40)))
+        finally:
+            perf._current.reset(token)
+
+        self.assertEqual(record.provider_calls, 40)
+        self.assertEqual(record.ram_hits, 40)
+
     def test_timed_provider_call_hata_da_olsa_olcer(self):
         # Basarisiz bir cagri da kullaniciyi bekletmistir.
         record = perf.RequestPerf()

@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.auth.dependencies import get_current_user
 from app.core.config import settings
-from app.core.perf import note_rows
+from app.core.perf import carry_request_context, note_rows
 from app.core.security import RateLimiter
 from app.data.loader import (
     loader as shared_loader,
@@ -145,7 +145,8 @@ def get_market_quotes(
             }
 
     with ThreadPoolExecutor(max_workers=16) as executor:
-        results = list(executor.map(fetch_single_quote, item_pairs))
+        # İstek bağlamı taşınır ki sağlayıcı çağrıları perf loguna yazılsın.
+        results = list(executor.map(carry_request_context(fetch_single_quote), item_pairs))
 
     return results
 

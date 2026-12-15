@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import logoImg from '../assets/logo.jpg';
+// Logo en fazla 36 px gösteriliyor; 1024 px'lik orijinal (324 KB) yerine
+// retina için 4 kat büyüklükte küçük kopya (orijinal assets/logo.jpg'de duruyor).
+import logoImg from '../assets/logo-144.jpg';
 import { useAuth } from '../context/AuthContext';
 import {
   LineChart,

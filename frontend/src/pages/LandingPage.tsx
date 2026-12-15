@@ -1,7 +1,9 @@
 import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, Check } from 'lucide-react';
-import logoImg from '../assets/logo.jpg';
+// Logo en fazla 36 px gösteriliyor; 1024 px'lik orijinal (324 KB) yerine
+// retina için 4 kat büyüklükte küçük kopya (orijinal assets/logo.jpg'de duruyor).
+import logoImg from '../assets/logo-144.jpg';
 import { ReplayPreview } from '../components/ReplayPreview';
 import { joinWaitlist, WaitlistSource } from '../services/waitlistApi';
 import { useAuth } from '../context/AuthContext';

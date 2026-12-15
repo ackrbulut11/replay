@@ -4,7 +4,9 @@ import { GoogleLogin } from '@react-oauth/google';
 import type { CredentialResponse } from '@react-oauth/google';
 import { BarChart2, Zap, ShieldCheck, TrendingUp, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import logoImg from '../assets/logo.jpg';
+// Logo en fazla 36 px gösteriliyor; 1024 px'lik orijinal (324 KB) yerine
+// retina için 4 kat büyüklükte küçük kopya (orijinal assets/logo.jpg'de duruyor).
+import logoImg from '../assets/logo-144.jpg';
 import { errorMessage } from '../utils/errors';
 
 /**

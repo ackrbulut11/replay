@@ -1041,10 +1041,21 @@ class DataLoader:
         prices = df[price_columns].apply(pd.to_numeric, errors="coerce")
         valid = prices.notna().all(axis=1) & (prices > 0).all(axis=1)
         valid &= prices.lt(float("inf")).all(axis=1)
-        valid &= prices["high"] >= prices[["open", "close", "low"]].max(axis=1)
-        valid &= prices["low"] <= prices[["open", "close", "high"]].min(axis=1)
+        valid &= prices["high"] >= prices["low"]
         if not bool(valid.all()):
             raise ValueError("Sağlayıcı geçersiz veya sonlu olmayan OHLC mumu döndürdü")
+        # Açılış/kapanış [en düşük, en yüksek] aralığının biraz DIŞINDA kalabiliyor:
+        # Yahoo'nun döviz günlüklerinde açılış ve kapanış, en yüksek/en düşükle
+        # aynı akıştan gelmiyor (EUR/USD'de iki yılda 517 mumun 23'ü, birkaç pip).
+        # Eskiden bu da "geçersiz mum" sayılıp BÜTÜN seri reddediliyordu; EUR/USD
+        # hiç yüklenmiyor, fiyat tablosunda her 15 sn'de bir yeniden deneniyordu.
+        # Gerçekten bozuk veri (sonlu olmayan, pozitif olmayan, en yüksek < en
+        # düşük) yine reddedilir; burada yalnızca aralık açılış/kapanışı
+        # kapsayacak kadar genişletilir.
+        body_high = prices[["open", "close"]].max(axis=1)
+        body_low = prices[["open", "close"]].min(axis=1)
+        prices["high"] = prices["high"].where(prices["high"] >= body_high, body_high)
+        prices["low"] = prices["low"].where(prices["low"] <= body_low, body_low)
         df[price_columns] = prices
 
         # Forex eski önbellek verilerindeki Open==Close ve 0-Volume sorunları.

@@ -148,6 +148,39 @@ class TestCachedFrameNormalization(unittest.TestCase):
         out = self.loader._normalize_cached_frame(raw, "binance", "1h")
         self.assertEqual(out["volume"].sum(), 0.0)
 
+    def test_open_close_outside_range_widens_high_low(self):
+        """Yahoo döviz günlüklerinde açılış/kapanış aralığın birkaç pip dışında
+        kalabiliyor; eskiden bütün seri reddediliyor, EUR/USD hiç yüklenmiyordu."""
+        raw = pd.DataFrame({
+            "timestamp": pd.date_range("2024-12-18", periods=3, freq="1D"),
+            "open": [1.0400, 1.035025, 1.139679],
+            "high": [1.0450, 1.042220, 1.139640],   # 3. mum: açılış en yüksekten büyük
+            "low": [1.0350, 1.035250, 1.134134],    # 2. mum: açılış en düşükten küçük
+            "close": [1.0420, 1.035025, 1.139679],
+            "volume": [1.0, 1.0, 1.0],
+        })
+        out = self.loader._normalize_cached_frame(raw, "forex", "1d")
+        self.assertEqual(len(out), 3)
+        self.assertAlmostEqual(float(out.iloc[1]["low"]), 1.035025)
+        self.assertAlmostEqual(float(out.iloc[2]["high"]), 1.139679)
+        # Tutarlı mum değişmez.
+        self.assertAlmostEqual(float(out.iloc[0]["high"]), 1.0450)
+        self.assertAlmostEqual(float(out.iloc[0]["low"]), 1.0350)
+        self.assertTrue((out["high"] >= out[["open", "close", "low"]].max(axis=1)).all())
+        self.assertTrue((out["low"] <= out[["open", "close", "high"]].min(axis=1)).all())
+
+    def test_truly_broken_candles_are_still_rejected(self):
+        base = {
+            "timestamp": [pd.Timestamp("2024-01-01")],
+            "open": [1.0], "high": [2.0], "low": [0.5], "close": [1.5], "volume": [1.0],
+        }
+        for column, value in (("high", 0.4), ("close", float("nan")),
+                              ("low", -1.0), ("open", float("inf"))):
+            with self.subTest(column=column, value=value):
+                raw = pd.DataFrame({**base, column: [value]})
+                with self.assertRaises(ValueError):
+                    self.loader._normalize_cached_frame(raw, "binance", "1d")
+
     def test_input_frame_is_not_mutated(self):
         raw = pd.DataFrame({
             "timestamp": [pd.Timestamp("2024-01-01 09:30")],

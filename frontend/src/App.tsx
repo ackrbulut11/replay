@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useEffect, useCallback, useRef } from 'react';
+import { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import ProtectedRoute from './components/ProtectedRoute';
 import PublicOnlyRoute from './components/PublicOnlyRoute';
@@ -818,44 +818,70 @@ function MainApp() {
 
 
 
-  // İstatistikleri hesaplamak için yardımcı fonksiyon
-  const getStats = () => {
-    if (chartData.length === 0) return null;
-    
-    let activeData = chartData;
-    if (replayState.isReplayActive && replayState.currentIndex !== null) {
-      activeData = chartData.slice(0, Math.min(replayState.currentIndex + 1, chartData.length));
+  // Alt çubuktaki istatistikler. Replay'in her adımında App yeniden render
+  // ediliyor; eskiden her render'da görünen veri kopyalanıp üç ayrı diziye
+  // çevriliyor ve `Math.max(...dizi)` ile taranıyordu (büyük dizide yığın
+  // taşmasına da açık). Artık yalnızca veri ya da replay konumu değişince,
+  // kopya almadan tek geçişte hesaplanır.
+  const statsEnd =
+    replayState.isReplayActive && replayState.currentIndex !== null
+      ? Math.min(replayState.currentIndex + 1, chartData.length)
+      : chartData.length;
+  // Yan panellere (memo) giden geri çağırmalar sabit tutulur; satır içi ok
+  // fonksiyonları her render'da yeni olduğundan memo'yu boşa çıkarırdı.
+  const handleSelectSymbol = useCallback((newSym: string, newProv: string) => {
+    setSymbol(newSym);
+    setProvider(newProv);
+  }, []);
+  const openSearchModal = useCallback(() => setIsSearchModalOpen(true), []);
+  const lastClose = chartData.length > 0 ? chartData[chartData.length - 1].close : undefined;
+  const openCreateAlarmModal = useCallback(
+    () => alertStore.openCreateModal(symbol, provider, lastClose),
+    [symbol, provider, lastClose]
+  );
+
+  const stats = useMemo(() => {
+    if (statsEnd <= 0) return null;
+
+    let highest = -Infinity;
+    let lowest = Infinity;
+    let totalVolume = 0;
+    for (let i = 0; i < statsEnd; i++) {
+      const c = chartData[i];
+      if (c.high > highest) highest = c.high;
+      if (c.low < lowest) lowest = c.low;
+      totalVolume += c.volume;
     }
-    if (activeData.length === 0) return null;
-    
-    const highs = activeData.map(c => c.high);
-    const lows = activeData.map(c => c.low);
-    const volumes = activeData.map(c => c.volume);
-    
-    const highest = Math.max(...highs);
-    const lowest = Math.min(...lows);
 
     // "Fiyat Değişimi" son 1 yıla göre hesaplanır; yüklü veri (grafik varsayılanına göre)
     // yıllarca geriye gidebildiğinden tüm aralığa göre hesap anlamsız derecede büyük
-    // (%1000+) yüzdeler üretebiliyordu.
-    const oneYearAgo = activeData[activeData.length - 1].time - 365 * 24 * 60 * 60;
-    const lastYearData = activeData.filter(c => c.time >= oneYearAgo);
-    const changeBase = lastYearData.length > 0 ? lastYearData : activeData;
-    const firstPrice = changeBase[0].open;
-    const lastPrice = changeBase[changeBase.length - 1].close;
+    // (%1000+) yüzdeler üretebiliyordu. Son bir yıla düşen İLK mum aranır
+    // (eskiden `filter` ile aynı küme kuruluyordu; sıra korunduğu için ilk
+    // eşleşen aynı mumdur).
+    const last = chartData[statsEnd - 1];
+    const oneYearAgo = last.time - 365 * 24 * 60 * 60;
+    let firstIdx = -1;
+    for (let i = 0; i < statsEnd; i++) {
+      if (chartData[i].time >= oneYearAgo) {
+        firstIdx = i;
+        break;
+      }
+    }
+    // Son mum her zaman son bir yıla düşer (kendi zamanının bir yıl gerisi
+    // ondan küçüktür): filtrelenmiş kümenin son elemanı odur, ilk eleman da
+    // hep bulunur.
+    const firstPrice = chartData[firstIdx >= 0 ? firstIdx : 0].open;
+    const lastPrice = last.close;
     const changePercent = ((lastPrice - firstPrice) / firstPrice) * 100;
-    const totalVolume = volumes.reduce((sum, v) => sum + v, 0);
-    
+
     return {
       highest: highest.toLocaleString(undefined, { maximumFractionDigits: 2 }),
       lowest: lowest.toLocaleString(undefined, { maximumFractionDigits: 2 }),
       change: changePercent.toFixed(2),
-      avgVolume: (totalVolume / activeData.length).toLocaleString(undefined, { maximumFractionDigits: 2 }),
-      count: activeData.length
+      avgVolume: (totalVolume / statsEnd).toLocaleString(undefined, { maximumFractionDigits: 2 }),
+      count: statsEnd,
     };
-  };
-
-  const stats = getStats();
+  }, [chartData, statsEnd]);
 
   return (
     <DashboardLayout activeTab={activeTab} onSelectTab={handleSelectTab}>
@@ -927,34 +953,22 @@ function MainApp() {
             <WatchlistPanel
               currentSymbol={symbol}
               currentProvider={provider}
-              onSelectSymbol={(newSym, newProv) => {
-                setSymbol(newSym);
-                setProvider(newProv);
-              }}
-              onOpenSearchModal={() => setIsSearchModalOpen(true)}
+              onSelectSymbol={handleSelectSymbol}
+              onOpenSearchModal={openSearchModal}
             />
 
             {/* Açılır / Kapanır Alarmlar Paneli */}
             <AlertsPanel
               currentSymbol={symbol}
               currentProvider={provider}
-              currentPrice={chartData.length > 0 ? chartData[chartData.length - 1].close : undefined}
-              onOpenCreateModal={() =>
-                alertStore.openCreateModal(
-                  symbol,
-                  provider,
-                  chartData.length > 0 ? chartData[chartData.length - 1].close : undefined
-                )
-              }
-              onSelectSymbol={(newSym, newProv) => {
-                setSymbol(newSym);
-                setProvider(newProv);
-              }}
+              currentPrice={lastClose}
+              onOpenCreateModal={openCreateAlarmModal}
+              onSelectSymbol={handleSelectSymbol}
             />
 
             {/* Dikey Sağ Araç Çubuğu (TradingView Stili) */}
             <RightActionBar
-              onOpenSearchModal={() => setIsSearchModalOpen(true)}
+              onOpenSearchModal={openSearchModal}
             />
           </div>
 

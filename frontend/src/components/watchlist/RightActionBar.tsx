@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Bookmark, Bell, ChevronRight, ChevronLeft } from 'lucide-react';
 import { useWatchlistStore, watchlistStore } from '../../store/watchlistStore';
 import { useAlertStore } from '../../store/alertStore';
@@ -6,7 +7,7 @@ interface RightActionBarProps {
   onOpenSearchModal?: () => void;
 }
 
-export default function RightActionBar(_props: RightActionBarProps) {
+function RightActionBar(_props: RightActionBarProps) {
   const [state] = useWatchlistStore();
   const [alertState] = useAlertStore();
 
@@ -100,3 +101,8 @@ export default function RightActionBar(_props: RightActionBarProps) {
     </div>
   );
 }
+
+// Üst bileşen (App) replay'in her adımında yeniden render ediliyor; bu panelin
+// replay ile ilgisi yok ve kendi store'una abone. Prop'ları değişmedikçe
+// yeniden render edilmez (App geri çağırmaları useCallback ile sabitliyor).
+export default memo(RightActionBar);

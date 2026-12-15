@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, memo } from 'react';
 import {
   Bell, Plus, Trash2, Power,
   TrendingUp, TrendingDown, Clock, GripVertical, X
@@ -15,7 +15,7 @@ interface AlertsPanelProps {
   onSelectSymbol?: (symbol: string, provider: string) => void;
 }
 
-export default function AlertsPanel({
+function AlertsPanel({
   currentSymbol,
   onOpenCreateModal,
   onSelectSymbol,
@@ -307,3 +307,8 @@ function AlertCard({ alert, currentSymbol, formatTarget, formatThreshold, onSele
     </div>
   );
 }
+
+// Üst bileşen (App) replay'in her adımında yeniden render ediliyor; bu panelin
+// replay ile ilgisi yok ve kendi store'una abone. Prop'ları değişmedikçe
+// yeniden render edilmez (App geri çağırmaları useCallback ile sabitliyor).
+export default memo(AlertsPanel);

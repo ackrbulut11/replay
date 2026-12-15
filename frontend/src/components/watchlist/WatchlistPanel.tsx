@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, memo } from 'react';
 import { useVisibleInterval } from '../../hooks/useVisibleInterval';
 import { usePanelResize } from '../../hooks/usePanelResize';
 import {
@@ -208,7 +208,7 @@ interface WatchlistPanelProps {
   onOpenSearchModal: () => void;
 }
 
-export default function WatchlistPanel({
+function WatchlistPanel({
   currentSymbol,
   currentProvider,
   onSelectSymbol,
@@ -740,3 +740,8 @@ export default function WatchlistPanel({
     </div>
   );
 }
+
+// Üst bileşen (App) replay'in her adımında yeniden render ediliyor; bu panelin
+// replay ile ilgisi yok ve kendi store'una abone. Prop'ları değişmedikçe
+// yeniden render edilmez (App geri çağırmaları useCallback ile sabitliyor).
+export default memo(WatchlistPanel);

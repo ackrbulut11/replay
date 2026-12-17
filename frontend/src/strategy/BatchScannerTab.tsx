@@ -30,6 +30,7 @@ import type {
 import { strategyApi } from '../services/strategyApi';
 import { useWatchlistStore } from '../store/watchlistStore';
 import { errorMessage } from '../utils/errors';
+import { formatPercent } from '../utils/format';
 
 interface BatchScannerTabProps {
   strategy: Strategy;
@@ -985,8 +986,7 @@ export default function BatchScannerTab({
                                         : 'text-content-muted'
                                     }
                                   >
-                                    {e.total_pnl_percent > 0 ? '+' : ''}
-                                    {e.total_pnl_percent.toFixed(2)}%
+                                    {formatPercent(e.total_pnl_percent, { signed: true })}
                                   </span>
                                 </li>
                               ))}
@@ -1082,8 +1082,7 @@ export default function BatchScannerTab({
                         >
                           {item.total_pnl_percent > 0 && <TrendingUp className="w-3.5 h-3.5 text-profit-400" />}
                           {item.total_pnl_percent < 0 && <TrendingDown className="w-3.5 h-3.5 text-loss-400" />}
-                          {item.total_pnl_percent > 0 ? '+' : ''}
-                          {item.total_pnl_percent.toFixed(2)}%
+                          {formatPercent(item.total_pnl_percent, { signed: true })}
                         </span>
                       </td>
 

@@ -38,6 +38,7 @@ import type {
 import { createEmptyConditionGroup, TIMEFRAMES } from '../types/strategy';
 import { strategyStore, useStrategyStore } from '../store/strategyStore';
 import { errorMessage } from '../utils/errors';
+import { formatPercent } from '../utils/format';
 
 interface StrategyBuilderProps {
   strategy: Strategy | null; // null = yeni strateji oluşturma
@@ -333,8 +334,7 @@ export default function StrategyBuilder({
                         bestLog.total_pnl_percent >= 0 ? 'text-profit-400' : 'text-loss-400'
                       }
                     >
-                      {bestLog.total_pnl_percent >= 0 ? '+' : ''}
-                      {bestLog.total_pnl_percent.toFixed(1)}%
+                      {formatPercent(bestLog.total_pnl_percent, { signed: true, digits: 1 })}
                     </span>
                   </span>
                 )}
@@ -384,8 +384,7 @@ export default function StrategyBuilder({
                       <span className="text-content-strong">{item.symbol}</span>
                       <span className="text-2xs text-content-faint">{item.timeframe}</span>
                       <span className={isPositive ? 'text-profit-400' : 'text-loss-400'}>
-                        {isPositive ? '+' : ''}
-                        {item.total_pnl_percent.toFixed(1)}%
+                        {formatPercent(item.total_pnl_percent, { signed: true, digits: 1 })}
                       </span>
                       <span className="ml-auto whitespace-nowrap text-2xs text-content-faint">
                         {item.executed_at}

@@ -1,4 +1,5 @@
 import React from 'react';
+import { formatPercent } from '../utils/format';
 
 /**
  * Landing page hero'sundaki replay önizlemesi.
@@ -200,8 +201,7 @@ export const ReplayPreview: React.FC = () => {
             className="text-2xs"
             style={{ color: changePct >= 0 ? UP : DOWN }}
           >
-            {changePct >= 0 ? '+' : ''}
-            {changePct.toFixed(2)}%
+            {formatPercent(changePct, { signed: true })}
           </span>
         </div>
       </div>

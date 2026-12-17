@@ -124,6 +124,7 @@ import { journalStore, useJournalStore } from '../store/journalStore';
 import type { IndicatorSettingsMap } from '../store/chartSettingsStore';
 import IndicatorSettingsModal from './IndicatorSettingsModal';
 import CompareSettingsModal from './CompareSettingsModal';
+import { formatPercent } from '../utils/format';
 
 
 
@@ -520,7 +521,7 @@ export default function CandleChart({
         const pnlPercent = trade.pnl_percent;
         const hasPnl = pnlPercent !== null && pnlPercent !== undefined;
         const pnlLabel = hasPnl
-          ? ` (${pnlPercent > 0 ? '+' : ''}${pnlPercent.toFixed(2)}%)`
+          ? ` (${formatPercent(pnlPercent, { signed: true })})`
           : '';
 
         markers.push({
@@ -627,7 +628,7 @@ export default function CandleChart({
         labelText += ` @ ${priceText}`;
       }
       if (!isBuy && typeof sig.pnl_percent === 'number' && !isNaN(sig.pnl_percent)) {
-        labelText += ` (${sig.pnl_percent >= 0 ? '+' : ''}${sig.pnl_percent.toFixed(2)}%)`;
+        labelText += ` (${formatPercent(sig.pnl_percent, { signed: true })})`;
       }
 
       markers.push({
@@ -3466,7 +3467,7 @@ export default function CandleChart({
                         <span
                           className={`font-mono text-2xs ${pct >= 0 ? 'text-profit-400' : 'text-loss-400'}`}
                         >
-                          {pct >= 0 ? '+' : ''}{pct.toFixed(2)}%
+                          {formatPercent(pct, { signed: true })}
                         </span>
                       ) : (
                         <span className="font-mono text-2xs text-content-faint">veri yok</span>

@@ -17,6 +17,7 @@ import {
   useWatchlistStore, watchlistStore, WatchlistItem, markColorHex,
 } from '../../store/watchlistStore';
 import WatchlistContextMenu, { ContextMenuTarget } from './WatchlistContextMenu';
+import { formatPercent } from '../../utils/format';
 
 /**
  * Sağlayıcıya göre varsayılan bayrak rengi — sembol işaretli DEĞİLKEN kullanılır.
@@ -125,7 +126,7 @@ function WatchlistRow({
         </span>
         {item.changePercent !== undefined && item.changePercent !== null ? (
           <span className={`text-2xs font-medium ${isPositive ? 'text-profit-400' : 'text-loss-400'}`}>
-            {isPositive ? '+' : ''}{item.changePercent.toFixed(2)}%
+            {formatPercent(item.changePercent, { signed: true })}
           </span>
         ) : (
           <span className="text-2xs text-content-faint">—</span>

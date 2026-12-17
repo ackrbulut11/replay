@@ -227,6 +227,8 @@ TradingResearchPlatform/
 │       ├── test_pattern_engine.py
 │       ├── test_auth_api.py
 │       ├── test_indicator_parity.py  # Backend göstergeleri altın örnekle aynı mı
+│       ├── test_backtest_golden.py   # Backtest motoru: şablon sonuçları referansla birebir aynı mı
+│       ├── backtest_golden.json      # ALTIN ÖRNEK: optimizasyon öncesi işlem+metrik özetleri
 │       └── indicator_parity.json     # ALTIN ÖRNEK: backend ile frontend
 │                                     # (src/utils/indicators.ts) aynı seride aynı
 │                                     # sayıyı üretmek zorunda. İki taraf da buna
@@ -266,6 +268,7 @@ TradingResearchPlatform/
 │   ├── import_alerts_to_db.py        # Eski JSON alarmları veritabanına aktarır (tek seferlik)
 │   ├── generate_indicator_parity.py  # backend/tests/indicator_parity.json altın örneğini üretir
 │   ├── backtest_templates.py         # Hazır şablonları 1h/4h azami geçmişte toplu test eder
+│   ├── bench_backtest.py             # Backtest motoru benchmark'ı (süre, tepe bellek, cProfile)
 │   └── perf_log.py                   # Canlı performans izleyici (ayrı terminalde çalışır)
 │
 └── .github/

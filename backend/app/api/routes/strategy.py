@@ -524,6 +524,10 @@ def _evaluate_response(
     """
     # Sonucu tekli test geçmişine kaydet (toplu tarama da aynı şekilde davranır).
     # Geçmiş kaydı başarısız olsa bile değerlendirme sonucu döndürülmeli.
+    #
+    # Uyarılar da kayda yazılır: geçmişten (ya da sayfa yenilendikten sonra)
+    # açılan sonuç "istenenden az mum" gibi kısıtı göstermezse, kullanıcı
+    # onu tam veriyle yapılmış bir test sanar.
     try:
         _repo.save_evaluation(
             db=db,
@@ -531,7 +535,7 @@ def _evaluate_response(
             strategy_id=strategy["id"],
             strategy_name=strategy.get("name", ""),
             request=request_payload,
-            result=result,
+            result={**result, "warnings": warnings or []},
             fingerprint=fingerprint,
         )
     except Exception as e:

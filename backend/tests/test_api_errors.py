@@ -225,6 +225,14 @@ class TestEvaluateEndpointErrors(unittest.TestCase):
         self.assertTrue(second["from_cache"])
         self.assertEqual([w["code"] for w in second["warnings"]], ["fewer_bars"])
 
+    def test_warnings_are_stored_in_evaluation_history(self):
+        """Geçmişten açılan sonuç da uyarıyı taşımalı (yenileme sonrası geri yükleme)."""
+        self.load_mock.side_effect = lambda **_: _frame(120)
+        self.assertEqual(self.post(limit_bars=500).status_code, 200)
+        history = self.client.get("/api/strategy/evaluations").json()["evaluations"]
+        item = next(h for h in history if h["strategy_id"] == self.strategy["id"])
+        self.assertEqual([w["code"] for w in item["result"]["warnings"]], ["fewer_bars"])
+
     def test_start_with_bar_limit_does_not_claim_short_history(self):
         """Başlangıç + son N mum: kırpma yüzünden geç başlayan ilk mum uyarı değildir."""
         self.load_mock.side_effect = lambda **_: _frame(400, start="2024-01-01")

@@ -6,8 +6,10 @@ import threading
 import time
 from typing import Any, Awaitable, Callable, Dict, Tuple
 
-from fastapi import HTTPException, Request
+from fastapi import Request
 from starlette.responses import JSONResponse
+
+from app.core.errors import AppHTTPException
 
 
 def client_ip(request: Request) -> str:
@@ -160,7 +162,7 @@ class RateLimiter:
         self._lock = threading.Lock()
 
     def check(self, key: str) -> None:
-        """Bir isteği sayar; sınır aşıldıysa `HTTPException(429)` fırlatır."""
+        """Bir isteği sayar; sınır aşıldıysa 429 (`AppHTTPException`, kod `rate_limited`) fırlatır."""
         now = self._now()
 
         with self._lock:
@@ -173,9 +175,12 @@ class RateLimiter:
 
             if count >= self._max_requests:
                 retry_after = max(int(self._window_seconds - (now - window_start)), 1)
-                raise HTTPException(
-                    status_code=429,
-                    detail=self._detail,
+                raise AppHTTPException(
+                    429,
+                    self._detail,
+                    code="rate_limited",
+                    source="server",
+                    retryable=True,
                     headers={"Retry-After": str(retry_after)},
                 )
 

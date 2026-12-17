@@ -375,6 +375,9 @@ class EvaluateResponse(BaseModel):
     # True: ayni girdilerle (strateji, istek, veri icerigi) uretilmis kayitli
     # sonuc yeniden hesaplanmadan donduruldu (bkz. engines/evaluation_cache.py).
     from_cache: bool = False
+    # Test tamamlandı ama bir kısıtla (ör. istenenden az mum): hata değil,
+    # sonucun üstünde uyarı olarak gösterilir. Her öğe {code, message, ...}.
+    warnings: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class IndicatorInfo(BaseModel):

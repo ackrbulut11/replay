@@ -13,6 +13,7 @@ import threading
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
+import pandas as pd
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -31,6 +32,7 @@ from app.engines.strategy_engine import (
     portfolio_from_batch,
 )
 from app.indicators.registry import IndicatorRegistry
+from app.core.errors import AppHTTPException
 from app.core.security import RateLimiter
 from app.rules.templates import list_templates
 from app.rules.validation import StrategyValidationError
@@ -294,19 +296,32 @@ def evaluate_strategy(
         try:
             end_dt = datetime.strptime(request.end, "%Y-%m-%d")
         except ValueError:
-            raise HTTPException(status_code=400, detail="Geçersiz bitiş tarihi formatı (YYYY-MM-DD)")
+            raise AppHTTPException(
+                400, "Geçersiz bitiş tarihi formatı (YYYY-MM-DD)",
+                code="invalid_date", source="strategy", retryable=False,
+            )
     else:
         end_dt = utc_now()
 
     limit_bars = request.limit_bars if request.limit_bars is not None else 1000
+    warnings: List[Dict[str, Any]] = []
     if limit_bars > MAX_LIMIT_BARS:
+        warnings.append({
+            "code": "limit_capped",
+            "message": f"Mum sayısı üst sınıra indirildi: {limit_bars:,} yerine {MAX_LIMIT_BARS:,}.",
+            "requested": limit_bars,
+            "actual": MAX_LIMIT_BARS,
+        })
         limit_bars = MAX_LIMIT_BARS
 
     if request.start:
         try:
             start_dt = datetime.strptime(request.start, "%Y-%m-%d")
         except ValueError:
-            raise HTTPException(status_code=400, detail="Geçersiz başlangıç tarihi formatı (YYYY-MM-DD)")
+            raise AppHTTPException(
+                400, "Geçersiz başlangıç tarihi formatı (YYYY-MM-DD)",
+                code="invalid_date", source="strategy", retryable=False,
+            )
     elif limit_bars == 0:
         # "Tüm Veri (Sınırsız)" seçildiğinde geniş sabit pencere kullanılır;
         # mum sayısına göre ölçekleme burada anlamsız olur.
@@ -329,16 +344,26 @@ def evaluate_strategy(
             end_time=end_dt,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise AppHTTPException(
+            400, str(exc), code="invalid_request", source="strategy", retryable=False,
+        )
     except Exception as exc:
         logger.exception("Strateji değerlendirme verisi yüklenemedi")
-        raise HTTPException(
-            status_code=502,
-            detail="Piyasa verisi yüklenemedi. Lütfen biraz sonra tekrar deneyin.",
+        raise AppHTTPException(
+            502,
+            "Piyasa verisi yüklenemedi. Lütfen biraz sonra tekrar deneyin.",
+            code="provider_unavailable",
+            source="data",
+            retryable=True,
         ) from exc
 
     if df.empty:
-        raise HTTPException(status_code=404, detail="Belirtilen aralıkta veri bulunamadı")
+        # Hata değil BOŞ sonuç: arayüz bunu kırmızı kutu yerine "bu aralıkta
+        # veri yok, aralığı değiştir" boş durumu olarak gösterir.
+        raise AppHTTPException(
+            404, "Belirtilen aralıkta veri bulunamadı",
+            code="data_range_empty", source="data", retryable=False,
+        )
 
     # Çoklu timeframe verilerini yükle (varsa) — tekli test ve toplu tarama
     # arasında tutarlılık için ortak yardımcı kullanılır.
@@ -357,10 +382,14 @@ def evaluate_strategy(
             param_overrides=request.param_overrides,
         )
     except MultiTimeframeDataError as e:
-        raise HTTPException(status_code=502, detail=str(e))
+        raise AppHTTPException(
+            502, str(e), code="multi_tf_unavailable", source="data", retryable=True,
+        )
 
     if limit_bars > 0 and len(df) > limit_bars:
         df = df.tail(limit_bars).reset_index(drop=True)
+
+    warnings.extend(_coverage_warnings(df, request, limit_bars, start_dt))
 
     # Aynı test aynı veriyle daha önce koşulduysa kayıtlı sonucu kullan
     # (bkz. engines/evaluation_cache.py). İz, veri YÜKLENDİKTEN sonra alınır:
@@ -387,7 +416,8 @@ def evaluate_strategy(
     if cached_result is not None:
         return _evaluate_response(cached_result, request, from_cache=True, db=db,
                                   user_id=current_user.id, strategy=strategy,
-                                  request_payload=request_payload, fingerprint=fingerprint)
+                                  request_payload=request_payload, fingerprint=fingerprint,
+                              warnings=warnings)
 
     # Değerlendir
     try:
@@ -403,17 +433,70 @@ def evaluate_strategy(
     except ValueError as e:
         # Geçersiz parametre override'ı gibi istemci hataları (bkz.
         # RuleEngine._resolve_params) sunucu hatası değildir.
-        raise HTTPException(status_code=400, detail=str(e))
+        raise AppHTTPException(
+            400, str(e), code="invalid_parameters", source="strategy", retryable=False,
+        )
     except Exception as exc:
         logger.exception("Strateji değerlendirmesi başarısız")
-        raise HTTPException(
-            status_code=500,
-            detail="Strateji değerlendirilemedi. Lütfen tekrar deneyin.",
+        raise AppHTTPException(
+            500,
+            "Strateji değerlendirilemedi. Lütfen tekrar deneyin.",
+            code="evaluation_failed",
+            source="server",
+            retryable=True,
         ) from exc
 
     return _evaluate_response(result, request, from_cache=False, db=db,
                               user_id=current_user.id, strategy=strategy,
-                              request_payload=request_payload, fingerprint=fingerprint)
+                              request_payload=request_payload, fingerprint=fingerprint,
+                              warnings=warnings)
+
+
+# Gün cinsinden bir mumun yaklaşık uzunluğu (kapsama uyarısının toleransı için).
+_BAR_DAYS = {"1m": 1 / 1440, "5m": 5 / 1440, "15m": 15 / 1440, "1h": 1 / 24, "4h": 4 / 24, "1d": 1, "1w": 7}
+
+
+def _coverage_warnings(df, request: EvaluateRequest, limit_bars: int, start_dt: datetime) -> List[Dict[str, Any]]:
+    """
+    Test tamamlandı ama istenenden AZ veriyle: hata değil, uyarı.
+
+    Sağlayıcının geçmişi kısa olabilir (yeni listelenmiş sembol) ya da
+    zaman dilimi saklama sınırı (RETENTION_*) geriye gidişi kısıtlıyor
+    olabilir. Kullanıcı 10.000 mum isteyip 2.000 mumla test edildiğini
+    bilmezse sonucu olduğundan güvenilir sanır.
+    """
+    warnings: List[Dict[str, Any]] = []
+    if df.empty:
+        return warnings
+
+    if not request.start and limit_bars > 0 and len(df) < limit_bars:
+        warnings.append({
+            "code": "fewer_bars",
+            "message": (
+                f"İstenen {limit_bars:,} mumun yalnızca {len(df):,} tanesi bulundu "
+                "(sağlayıcının geçmişi ya da saklama sınırı)."
+            ),
+            "requested": limit_bars,
+            "actual": int(len(df)),
+        })
+    elif request.start:
+        first = pd.Timestamp(df["timestamp"].iloc[0])
+        if first.tzinfo is not None:
+            first = first.tz_convert(None)
+        # Hafta sonu/tatil boşlukları uyarı sayılmasın: en az 4 gün ya da
+        # 3 mum kadar sonra başlıyorsa uyar.
+        tolerance = timedelta(days=max(4.0, 3 * _BAR_DAYS.get(request.timeframe, 1)))
+        if first - pd.Timestamp(start_dt) > tolerance:
+            warnings.append({
+                "code": "history_starts_later",
+                "message": (
+                    f"Veri {first:%Y-%m-%d} tarihinde başlıyor; istenen başlangıç "
+                    f"{start_dt:%Y-%m-%d}. Test daha kısa bir dönemi kapsıyor."
+                ),
+                "requested": f"{start_dt:%Y-%m-%d}",
+                "actual": f"{first:%Y-%m-%d}",
+            })
+    return warnings
 
 
 def _evaluate_response(
@@ -426,6 +509,7 @@ def _evaluate_response(
     strategy: dict,
     request_payload: dict,
     fingerprint: Optional[str],
+    warnings: Optional[List[Dict[str, Any]]] = None,
 ) -> EvaluateResponse:
     """
     Sonucu geçmişe yazar ve yanıta çevirir.
@@ -480,6 +564,7 @@ def _evaluate_response(
         outperformance_pct=result.get("outperformance_pct"),
         open_position=result.get("open_position"),
         from_cache=from_cache,
+        warnings=warnings or [],
     )
 
 

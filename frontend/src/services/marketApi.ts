@@ -126,11 +126,12 @@ export interface MarketSymbol {
 /** Sembol kataloğunda arama yapar. Boş sorgu tüm katalogu döndürür. */
 export async function searchSymbols(
   query: string,
-  provider?: string
+  provider?: string,
+  signal?: AbortSignal
 ): Promise<MarketSymbol[]> {
   const params = new URLSearchParams({ q: query });
   if (provider) params.set('provider', provider);
-  return request<MarketSymbol[]>(`${API_BASE}/search?${params.toString()}`);
+  return request<MarketSymbol[]>(`${API_BASE}/search?${params.toString()}`, { signal });
 }
 
 /** Bir sembolün son fiyatı ve günlük değişimi. */

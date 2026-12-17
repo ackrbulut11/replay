@@ -228,7 +228,7 @@ class TestEvaluateEndpointCache(unittest.TestCase):
     def setUp(self) -> None:
         self.data = _frame(400)
         self.as_user(self.alice)
-        self.strategy = strategy_routes._engine.create_strategy(
+        self.strategy = strategy_routes._repo.create_strategy(
             self.db, _payload(f"{TEST_PREFIX}{self._testMethodName}"), user_id=self.alice.id
         )
         patches = [
@@ -341,7 +341,7 @@ class TestEvaluateEndpointCache(unittest.TestCase):
         )
         # Bob, Alice'in izini bilse bile kaydını alamaz.
         self.assertIsNone(
-            strategy_routes._engine.find_reusable_evaluation(
+            strategy_routes._repo.find_reusable_evaluation(
                 self.db, self.bob.id, self.strategy["id"], "binance", "BTCUSDT", "1d", row.fingerprint
             )
         )
@@ -356,7 +356,7 @@ class TestEvaluateEndpointCache(unittest.TestCase):
     def test_identical_strategy_of_other_user_is_computed_separately(self):
         self.run_eval()
         self.as_user(self.bob)
-        bob_strategy = strategy_routes._engine.create_strategy(
+        bob_strategy = strategy_routes._repo.create_strategy(
             self.db, _payload(f"{TEST_PREFIX}{self._testMethodName}"), user_id=self.bob.id
         )
         result = self.run_eval(strategy_id=bob_strategy["id"])
@@ -373,7 +373,7 @@ class TestEvaluateEndpointCache(unittest.TestCase):
     def test_lookup_failure_falls_back_to_normal_evaluation(self):
         self.run_eval()
         with mock.patch.object(
-            strategy_routes._engine, "find_reusable_evaluation", side_effect=RuntimeError("db down")
+            strategy_routes._repo, "find_reusable_evaluation", side_effect=RuntimeError("db down")
         ):
             self.assertFalse(self.run_eval()["from_cache"])
 

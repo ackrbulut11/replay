@@ -77,12 +77,12 @@ def _seed_default_strategies(db: Session, user: User) -> None:
     kolaylıktır, eklenemezlerse liste boş kalır ve bir sonraki girişte yeniden
     denenir.
     """
-    # StrategyEngine fonksiyon içinde import edilir: auth modülü strateji
+    # StrategyRepository fonksiyon içinde import edilir: auth modülü strateji
     # motorunu (pandas, göstergeler) her import'ta yüklemesin.
-    from app.engines.strategy_engine import StrategyEngine
+    from app.engines.strategy_repository import StrategyRepository
 
     try:
-        StrategyEngine().seed_default_strategies(db, user.id)
+        StrategyRepository().seed_default_strategies(db, user.id)
         user.defaults_seeded = True
         db.commit()
     except Exception:

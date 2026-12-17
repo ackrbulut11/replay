@@ -188,7 +188,8 @@ TradingResearchPlatform/
 │   │   │   └── templates.py          # Hazır strateji şablonları
 │   │   │
 │   │   ├── engines/
-│   │   │   ├── strategy_engine.py
+│   │   │   ├── strategy_engine.py       # Değerlendirme (DB'ye dokunmaz)
+│   │   │   ├── strategy_repository.py   # Strateji CRUD + tekli test geçmişi (DB)
 │   │   │   ├── scanner_engine.py
 │   │   │   ├── pattern_engine.py      # Koşulun doğru olduğu bar aralıkları (pozisyonsuz)
 │   │   │   ├── replay_engine.py

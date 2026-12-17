@@ -17,7 +17,7 @@ import main
 from app.core.config import settings
 from app.database.models import Strategy, User
 from app.database.postgres import SessionLocal
-from app.engines.strategy_engine import StrategyEngine
+from app.engines.strategy_repository import StrategyRepository
 from app.rules.templates import default_templates
 from app.rules.validation import validate_strategy
 
@@ -73,7 +73,7 @@ class TestSeedOnFirstLogin(unittest.TestCase):
         db = SessionLocal()
         try:
             user = db.query(User).filter(User.email == EMAIL).one()
-            return [s["name"] for s in StrategyEngine().list_strategies(db, user.id)]
+            return [s["name"] for s in StrategyRepository().list_strategies(db, user.id)]
         finally:
             db.close()
 
@@ -114,7 +114,7 @@ class TestSeedOnFirstLogin(unittest.TestCase):
         self.assertEqual(set(self._names()), {t["name"] for t in default_templates()})
 
     def test_seeding_failure_does_not_block_login_and_retries(self):
-        with patch.object(StrategyEngine, "seed_default_strategies", side_effect=RuntimeError("x")):
+        with patch.object(StrategyRepository, "seed_default_strategies", side_effect=RuntimeError("x")):
             self.assertEqual(_login().status_code, 200)
         self.assertEqual(self._names(), [])
         # Bayrak kapali kaldigi icin bir sonraki giriste yeniden denenir.

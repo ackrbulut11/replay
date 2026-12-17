@@ -26,6 +26,7 @@ from app.utils.time import utc_now
 from app.engines.scanner_engine import ScannerEngine
 from app.engines.evaluation_cache import compute_evaluation_fingerprint
 from app.engines.execution import PositionSizing
+from app.engines.strategy_repository import StrategyRepository
 from app.engines.strategy_engine import (
     MultiTimeframeDataError,
     StrategyEngine,
@@ -60,7 +61,8 @@ class ImportEvaluationsRequest(BaseModel):
 router = APIRouter(prefix="/strategy", tags=["strategy"])
 
 # Singleton instance'lar (durum tutmazlar; veritabanı oturumu her istekte verilir)
-_engine = StrategyEngine()
+_engine = StrategyEngine()      # değerlendirme (DB'ye dokunmaz)
+_repo = StrategyRepository()    # strateji CRUD + tekli test geçmişi
 _scanner = ScannerEngine()
 # Paylasilan tek ornek: her route kendi DataLoader()'ini yaratinca RAM
 # onbellegi kopyalaniyor ve parquet kilitleri ayri ayri calisip ise
@@ -93,7 +95,7 @@ def get_owned_strategy(
     Sahibi olmayan bir istek 403 değil 404 alır: 403, başkasına ait bir
     stratejinin var olduğunu sızdırırdı.
     """
-    strategy = _engine.get_strategy(db, strategy_id, current_user.id)
+    strategy = _repo.get_strategy(db, strategy_id, current_user.id)
     if strategy is None:
         raise HTTPException(status_code=404, detail=f"Strateji bulunamadı: {strategy_id}")
     return strategy
@@ -106,7 +108,7 @@ def list_strategies(
     db: Session = Depends(get_db),
 ):
     """Yalnızca giriş yapan kullanıcının stratejilerini listeler."""
-    strategies = _engine.list_strategies(db, current_user.id)
+    strategies = _repo.list_strategies(db, current_user.id)
     return {"strategies": strategies, "count": len(strategies)}
 
 
@@ -143,7 +145,7 @@ def list_evaluations(
     db: Session = Depends(get_db),
 ):
     """Kullanıcının tekli test geçmişini döndürür (tüm stratejiler)."""
-    items = _engine.list_evaluations(db, current_user.id)
+    items = _repo.list_evaluations(db, current_user.id)
     return {"evaluations": items, "count": len(items)}
 
 
@@ -159,7 +161,7 @@ def import_evaluations(
     Yalnızca sunucuda hiç kayıt yokken çağrılması beklenir; var olan kayıtların
     üzerine yazmamak için sunucu doluysa hiçbir şey yapılmaz.
     """
-    if _engine.list_evaluations(db, current_user.id):
+    if _repo.list_evaluations(db, current_user.id):
         return {"message": "Geçmiş zaten mevcut, aktarım yapılmadı", "imported": 0}
 
     imported = 0
@@ -169,9 +171,9 @@ def import_evaluations(
         if not result or not req.get("symbol"):
             continue
         # Stratejinin hâlâ var ve kullanıcıya ait olduğunu doğrula.
-        if _engine.get_strategy(db, item.get("strategy_id", ""), current_user.id) is None:
+        if _repo.get_strategy(db, item.get("strategy_id", ""), current_user.id) is None:
             continue
-        _engine.save_evaluation(
+        _repo.save_evaluation(
             db=db,
             user_id=current_user.id,
             strategy_id=item["strategy_id"],
@@ -191,7 +193,7 @@ def clear_evaluations(
     db: Session = Depends(get_db),
 ):
     """Test geçmişini temizler."""
-    deleted = _engine.clear_evaluations(db, current_user.id, strategy_id)
+    deleted = _repo.clear_evaluations(db, current_user.id, strategy_id)
     return {"message": "Test geçmişi temizlendi", "deleted": deleted}
 
 
@@ -202,7 +204,7 @@ def delete_evaluation(
     db: Session = Depends(get_db),
 ):
     """Tek bir test kaydını siler (yalnızca sahibi)."""
-    if not _engine.delete_evaluation(db, evaluation_id, current_user.id):
+    if not _repo.delete_evaluation(db, evaluation_id, current_user.id):
         raise HTTPException(status_code=404, detail=f"Test kaydı bulunamadı: {evaluation_id}")
     return {"message": "Test kaydı silindi", "evaluation_id": evaluation_id}
 
@@ -224,7 +226,7 @@ def create_strategy(
 ):
     """Yeni strateji oluşturur. Sahip, token'daki kullanıcıdır."""
     try:
-        strategy = _engine.create_strategy(db, request, user_id=current_user.id)
+        strategy = _repo.create_strategy(db, request, user_id=current_user.id)
     except StrategyValidationError as e:
         db.rollback()
         # Maddeler ayri ayri donuluyor ki arayuz hepsini birden gosterebilsin.
@@ -253,7 +255,7 @@ def update_strategy(
 ):
     """Mevcut stratejiyi günceller (yalnızca sahibi)."""
     try:
-        result = _engine.update_strategy(db, strategy_id, request, current_user.id)
+        result = _repo.update_strategy(db, strategy_id, request, current_user.id)
     except StrategyValidationError as e:
         db.rollback()
         raise HTTPException(
@@ -271,7 +273,7 @@ def delete_strategy(
     db: Session = Depends(get_db),
 ):
     """Stratejiyi siler (yalnızca sahibi). Tarama geçmişi de birlikte silinir."""
-    success = _engine.delete_strategy(db, strategy_id, current_user.id)
+    success = _repo.delete_strategy(db, strategy_id, current_user.id)
     if not success:
         raise HTTPException(status_code=404, detail=f"Strateji bulunamadı: {strategy_id}")
     return {"message": "Strateji silindi", "strategy_id": strategy_id}
@@ -400,7 +402,7 @@ def evaluate_strategy(
     cached_result: Optional[dict] = None
     try:
         fingerprint = compute_evaluation_fingerprint(strategy, request_payload, df, multi_tf_data)
-        cached_result = _engine.find_reusable_evaluation(
+        cached_result = _repo.find_reusable_evaluation(
             db,
             user_id=current_user.id,
             strategy_id=strategy["id"],
@@ -520,7 +522,7 @@ def _evaluate_response(
     # Sonucu tekli test geçmişine kaydet (toplu tarama da aynı şekilde davranır).
     # Geçmiş kaydı başarısız olsa bile değerlendirme sonucu döndürülmeli.
     try:
-        _engine.save_evaluation(
+        _repo.save_evaluation(
             db=db,
             user_id=user_id,
             strategy_id=strategy["id"],

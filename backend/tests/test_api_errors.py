@@ -165,7 +165,7 @@ class TestEvaluateEndpointErrors(unittest.TestCase):
 
     def setUp(self) -> None:
         app.dependency_overrides[get_current_user] = lambda: self.user
-        self.strategy = strategy_routes._engine.create_strategy(
+        self.strategy = strategy_routes._repo.create_strategy(
             self.db, _payload(f"{TEST_PREFIX}{self._testMethodName}"), user_id=self.user.id
         )
         self.load = mock.patch.object(strategy_routes._loader, "load_data")

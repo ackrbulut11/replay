@@ -26,6 +26,7 @@ from app.engines.comparison import (
     manual_trades_payload,
     session_window,
 )
+from app.engines.strategy_repository import StrategyRepository
 from app.engines.strategy_engine import (
     DEFAULT_STARTING_BALANCE,
     MultiTimeframeDataError,
@@ -51,6 +52,7 @@ _journal = TradeJournal()
 # Karşılaştırma, stratejiyi aynı pencerede çalıştırmak için bunlara ihtiyaç
 # duyar; ikisi de durum tutmaz ve kendi önbelleklerine sahiptir.
 _strategy_engine = StrategyEngine()
+_strategy_repo = StrategyRepository()
 # Paylasilan tek ornek: her route kendi DataLoader()'ini yaratinca RAM
 # onbellegi kopyalaniyor ve parquet kilitleri ayri ayri calisip ise
 # yaramiyordu (bkz. data/loader.py sonundaki not).
@@ -285,7 +287,7 @@ def compare_session_with_strategy(
     if session is None:
         raise HTTPException(status_code=404, detail=f"Oturum bulunamadı: {session_id}")
 
-    strategy = _strategy_engine.get_strategy(db, request.strategy_id, current_user.id)
+    strategy = _strategy_repo.get_strategy(db, request.strategy_id, current_user.id)
     if strategy is None:
         # Strateji sahiplik kapısı: 403 değil 404 (varlık sızmasın).
         raise HTTPException(status_code=404, detail=f"Strateji bulunamadı: {request.strategy_id}")

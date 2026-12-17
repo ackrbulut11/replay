@@ -99,8 +99,8 @@ Ownership is enforced, not advisory:
 - Every strategy endpoint requires a valid token (`get_current_user`); there is no anonymous access.
 - `get_owned_strategy` in [strategy.py](backend/app/api/routes/strategy.py) is the single ownership gate for `get/update/delete/evaluate/batch-evaluate/scans`. It returns **404, not 403**, for someone else's strategy so existence isn't leaked. Reuse it rather than re-checking `user_id` inline.
 - Identity comes only from the token. `StrategyCreateRequest.user_id` exists in the schema but is deliberately ignored server-side.
-- Engine CRUD methods all take `(db, ..., user_id)` and filter by `user_id` in the query itself.
-- Evaluation methods (`evaluate`, `evaluate_symbol`, `evaluate_batch`) take an already-fetched strategy **dict** and never touch the DB — `evaluate_batch` runs in a thread pool, and a SQLAlchemy session must not cross threads.
+- Storage and evaluation are **two classes**. [strategy_repository.py](backend/app/engines/strategy_repository.py) `StrategyRepository` owns everything that touches the DB — strategy CRUD, default seeding, and single-evaluation history (`save/find_reusable/list/delete/clear_evaluations`); every method takes `(db, ..., user_id)` and filters by `user_id` in the query itself. Routes hold it as `_repo`.
+- [strategy_engine.py](backend/app/engines/strategy_engine.py) `StrategyEngine` only evaluates (`evaluate`, `evaluate_symbol`, `evaluate_batch`, `load_multi_tf_data`, `buy_and_hold`, `portfolio_from_batch`): it takes an already-fetched strategy **dict** and never imports a DB model — `evaluate_batch` runs in a thread pool, and a SQLAlchemy session must not cross threads. Keep it that way; a DB call added here is a bug, not a shortcut.
 
 Scan history (`strategy_scans`) is scoped the same way and cascades on strategy/user delete.
 

@@ -19,13 +19,13 @@ from app.database.models import (
     Watchlist,
 )
 from app.database.postgres import get_db
-from app.engines.strategy_engine import StrategyEngine
+from app.engines.strategy_repository import StrategyRepository
 from app.rules.strategy_models import StrategyCreateRequest
 
 # Tüm admin uçları ADMIN_EMAILS beyaz listesiyle korunur (router seviyesinde).
 router = APIRouter(prefix="/admin", tags=["Admin"], dependencies=[Depends(get_current_admin)])
 
-_strategy_engine = StrategyEngine()
+_strategy_repo = StrategyRepository()
 
 
 class AdminUserItem(BaseModel):
@@ -511,7 +511,7 @@ def clone_strategy_to_me(
         take_profit_pct=rules.get("take_profit_pct"),
         stop_loss_pct=rules.get("stop_loss_pct"),
     )
-    created = _strategy_engine.create_strategy(db, request, user_id=current_admin.id)
+    created = _strategy_repo.create_strategy(db, request, user_id=current_admin.id)
     new_row = db.query(Strategy).filter(Strategy.id == created["id"]).first()
 
     entry_count, exit_count, allow_short, tp, sl, tf_filters, entry_texts, exit_texts = _strategy_rule_counts(

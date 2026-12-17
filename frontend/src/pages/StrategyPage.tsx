@@ -8,31 +8,31 @@
 import { useEffect, useState, useRef } from 'react';
 import {
   Play,
-  ArrowUpRight,
-  ArrowDownRight,
   ArrowLeft,
   Zap,
   Layers,
   BarChart3,
   GripHorizontal,
-  Download,
 } from 'lucide-react';
 import StrategyList from '../strategy/StrategyList';
 import StrategyBuilder from '../strategy/StrategyBuilder';
 import BatchScannerTab from '../strategy/BatchScannerTab';
-import { useStrategyStore, strategyStore } from '../store/strategyStore';
+import EvaluationResultView, { EvaluationRunningView } from '../strategy/EvaluationResultView';
+import ErrorBoundary from '../components/ErrorBoundary';
+import { EmptyState, ErrorState, WarningBanner } from '../components/ui/StateViews';
+import { useStrategyStore, strategyStore, evaluationRequestKey } from '../store/strategyStore';
 import { replayStore } from '../store/replayStore';
 import type {
   Strategy,
   EvaluateRequest,
-  EvaluateResponse,
   PatternRegion,
   SingleEvaluationLogItem,
   Operand,
   ConditionGroup,
 } from '../types/strategy';
-import { csvNumber, csvTimestamp, downloadCsv } from '../utils/csv';
 import { TIMEFRAMES, isConditionGroup } from '../types/strategy';
+import { assertNever } from '../types/async';
+import { formatInteger } from '../utils/format';
 import type { IndicatorsState } from '../charts/IndicatorToolbar';
 
 interface StrategyPageProps {
@@ -46,51 +46,6 @@ interface StrategyPageProps {
   currentTimeframe?: string;
 }
 
-/**
- * Tanımsız metrikleri "—" olarak gösterir.
- *
- * `performance_report.py` tanımsız oranları (ör. hiç zarar eden işlem yokken
- * Profit Factor) bilinçli olarak `null` döndürüyor — 0 yazmak "kötü" gibi
- * okunurdu.
- */
-function formatMetric(value: number | null | undefined, suffix = ''): string {
-  if (value == null || Number.isNaN(value)) return '—';
-  return `${value.toFixed(2)}${suffix}`;
-}
-
-/**
- * Test sonucundaki sinyalleri CSV olarak indirir.
- *
- * Hem sinyalin ÜRETİLDİĞİ mum hem de emrin GERÇEKLEŞTİĞİ mum yazılır: ikisi
- * `bar_delay` yüzünden farklı olabiliyor ve dışarıda analiz eden biri için
- * bu ayrım kritik.
- */
-function exportSignalsCsv(result: EvaluateResponse): void {
-  const rows = result.signals.map((signal) => [
-    new Date(signal.timestamp * 1000).toISOString(),
-    signal.signal_timestamp ? new Date(signal.signal_timestamp * 1000).toISOString() : '',
-    signal.signal,
-    csvNumber(signal.price, 10),
-    csvNumber(signal.entry_price, 10),
-    csvNumber(signal.pnl_percent),
-    signal.conditions_met.join(' | '),
-  ]);
-
-  downloadCsv(
-    `${result.strategy_name}_${result.symbol}_${result.timeframe}_${csvTimestamp()}`,
-    [
-      'Gerçekleşme Zamanı',
-      'Sinyal Zamanı',
-      'Sinyal',
-      'Fiyat',
-      'Giriş Fiyatı',
-      'Kar/Zarar (%)',
-      'Karşılanan Koşullar',
-    ],
-    rows,
-  );
-}
-
 export default function StrategyPage({
   onSelectTab,
   setSymbol,
@@ -101,7 +56,7 @@ export default function StrategyPage({
   currentProvider,
   currentTimeframe,
 }: StrategyPageProps = {}) {
-  const { strategies, activeStrategy, indicators, evaluateResult, isLoading, isEvaluating, error } =
+  const { strategies, activeStrategy, indicators, evaluateResult, evalRun, isLoading, isEvaluating, errorInfo } =
     useStrategyStore();
 
   const [mode, setMode] = useState<'list' | 'edit' | 'new'>('list');
@@ -116,7 +71,6 @@ export default function StrategyPage({
   const [evalEnd, setEvalEnd] = useState('');
   const [evalLimitBars, setEvalLimitBars] = useState<number>(1000);
   const [evalAllowShort, setEvalAllowShort] = useState<boolean>(false);
-  const [showEvalPanel, setShowEvalPanel] = useState(false);
   const [evalPanelHeight, setEvalPanelHeight] = useState<number>(340);
 
   const isDraggingRef = useRef(false);
@@ -207,27 +161,37 @@ export default function StrategyPage({
     setEvalEnd(req?.end ?? '');
     if (req?.limit_bars != null) setEvalLimitBars(req.limit_bars);
     if (req?.allow_short != null) setEvalAllowShort(req.allow_short);
-    setShowEvalPanel(true);
   };
 
-  const handleEvaluate = async () => {
+  /** Formdaki ayarlardan test isteği — hem çalıştırma hem "güncel mi" kontrolü bunu kullanır. */
+  const buildEvalRequest = (overrides: Partial<EvaluateRequest> = {}): EvaluateRequest => ({
+    symbol: evalSymbol,
+    provider: evalProvider,
+    timeframe: evalTimeframe,
+    start: evalStart || undefined,
+    end: evalEnd || undefined,
+    limit_bars: evalLimitBars,
+    allow_short: evalAllowShort,
+    ...overrides,
+  });
+
+  const handleEvaluate = async (overrides: Partial<EvaluateRequest> = {}) => {
     if (!activeStrategy) return;
-
-    const provider = evalProvider;
-
-    const request: EvaluateRequest = {
-      symbol: evalSymbol,
-      provider: provider,
-      timeframe: evalTimeframe,
-      start: evalStart || undefined,
-      end: evalEnd || undefined,
-      limit_bars: evalLimitBars,
-      allow_short: evalAllowShort,
-    };
-
-    await strategyStore.evaluateStrategy(activeStrategy.id, request);
-    setShowEvalPanel(true);
+    await strategyStore.evaluateStrategy(activeStrategy.id, buildEvalRequest(overrides));
   };
+
+  /**
+   * Sonuç formdaki ayarlarla mı üretildi? Değilse (sembol, aralık, yön ya da
+   * stratejinin kuralları değişti) sonuç silinmez ama "güncel değil" diye
+   * işaretlenir — kullanıcı eski sonucu yeni ayarların sonucu sanmasın.
+   */
+  const currentEvalKey = activeStrategy
+    ? evaluationRequestKey(activeStrategy.id, activeStrategy.updated_at, buildEvalRequest())
+    : null;
+  const runKey = evalRun.status === 'idle' ? null : evalRun.requestKey;
+  const isResultStale =
+    (evalRun.status === 'done' || evalRun.status === 'empty' || evalRun.status === 'error') &&
+    runKey !== currentEvalKey;
 
   const handleNavigateToChartWithSymbol = (
     targetSymbol: string,
@@ -352,17 +316,126 @@ export default function StrategyPage({
   };
 
 
-  const formatTimestamp = (ts: number): string => {
-    try {
-      return new Date(ts * 1000).toLocaleDateString('tr-TR', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-    } catch {
-      return String(ts);
+  const handleClearDateFilter = () => {
+    setEvalStart('');
+    setEvalEnd('');
+  };
+
+  /** Test panelinin gövdesi — `evalRun`'ın her durumu burada ele alınır. */
+  const renderEvalBody = () => {
+    const staleBanner = isResultStale && (
+      <div className="mb-2 flex-shrink-0">
+        <WarningBanner testId="eval-stale">
+          <span>Sonuç güncel değil: ayarlar ya da kurallar son testten sonra değişti.</span>
+          <button
+            type="button"
+            onClick={() => void handleEvaluate()}
+            className="ml-2 underline underline-offset-2 hover:text-warn-300/80"
+          >
+            Yeniden çalıştır
+          </button>
+        </WarningBanner>
+      </div>
+    );
+
+    switch (evalRun.status) {
+      case 'idle':
+        // İlk kullanım: bu strateji bu oturumda hiç test edilmedi.
+        return (
+          <EmptyState
+            testId="eval-idle"
+            title="Bu stratejiyi henüz test etmediniz"
+            description="Yukarıdan sembol ve aralığı seçip çalıştırın; sonuç, al-tut kıyası ve tüm sinyaller burada görünür."
+            action={{ label: 'İlk testi çalıştır', onClick: () => void handleEvaluate() }}
+          />
+        );
+      case 'running':
+        return <EvaluationRunningView startedAt={evalRun.startedAt} onCancel={() => strategyStore.cancelEvaluation()} />;
+      case 'cancelled':
+        return (
+          <EmptyState
+            testId="eval-cancelled"
+            title="Test iptal edildi"
+            description="Sunucu hesaplamayı yine de tamamlayabilir; sonuç test geçmişinde görünür."
+            action={{ label: 'Yeniden çalıştır', onClick: () => void handleEvaluate() }}
+          />
+        );
+      case 'error':
+        return (
+          <>
+            {staleBanner}
+            <ErrorState testId="eval-error" error={evalRun.error} onRetry={() => void handleEvaluate()} />
+          </>
+        );
+      case 'empty':
+        if (evalRun.reason === 'empty_range') {
+          const hasDateFilter = Boolean(evalStart || evalEnd);
+          return (
+            <>
+              {staleBanner}
+              <EmptyState
+                testId="eval-empty-range"
+                title="Seçilen aralıkta veri yok"
+                description={
+                  hasDateFilter
+                    ? 'Bu tarih aralığında bu sembol için mum bulunamadı. Aralığı genişletin ya da tarih filtresini kaldırın.'
+                    : 'Sağlayıcı bu sembol ve zaman dilimi için veri döndürmedi. Sembolü ya da zaman dilimini kontrol edin.'
+                }
+                action={hasDateFilter ? { label: 'Tarih filtresini temizle', onClick: handleClearDateFilter } : undefined}
+              />
+            </>
+          );
+        }
+        // no_trades: test çalıştı ama giriş koşulları hiç sağlanmadı.
+        return (
+          <>
+            {staleBanner}
+            <EmptyState
+              testId="eval-no-trades"
+              title="Strateji bu aralıkta hiç işlem üretmedi"
+              description={
+                <>
+                  {formatInteger(evalRun.result?.total_bars)} mum test edildi; giriş koşulları hiç birlikte
+                  sağlanmadı. Daha uzun bir aralık deneyin ya da koşulları gevşetin.
+                </>
+              }
+              action={
+                evalLimitBars !== 0 && !evalStart
+                  ? {
+                      label: 'Tüm veriyle dene',
+                      onClick: () => {
+                        setEvalLimitBars(0);
+                        void handleEvaluate({ limit_bars: 0 });
+                      },
+                    }
+                  : undefined
+              }
+            />
+          </>
+        );
+      case 'done':
+        return (
+          <>
+            {staleBanner}
+            {evalRun.warnings.length > 0 && (
+              <div className="mb-2 flex-shrink-0 space-y-1.5">
+                {evalRun.warnings.map((w) => (
+                  <WarningBanner key={w.code} testId={`eval-warning-${w.code}`}>
+                    {w.message}
+                  </WarningBanner>
+                ))}
+              </div>
+            )}
+            <EvaluationResultView
+              key={evalRun.requestKey}
+              result={evalRun.result}
+              stale={isResultStale}
+              onNavigateToChart={handleNavigateToChart}
+            />
+          </>
+        );
+      default:
+        return assertNever(evalRun);
     }
   };
 
@@ -397,6 +470,7 @@ export default function StrategyPage({
             onSelect={handleSelectStrategy}
             onNew={handleNewStrategy}
             isLoading={isLoading}
+            error={errorInfo}
           />
         </div>
 
@@ -677,7 +751,7 @@ export default function StrategyPage({
                       </label>
 
                       <button
-                        onClick={handleEvaluate}
+                        onClick={() => void handleEvaluate()}
                         disabled={isEvaluating}
                         className="flex items-center gap-1.5 rounded-md bg-accent-400 px-3.5 py-1.5 text-sm font-medium text-ink-950 transition-colors ease-out hover:bg-accent-300 disabled:cursor-not-allowed disabled:bg-ink-650 disabled:text-content-disabled"
                       >
@@ -689,7 +763,7 @@ export default function StrategyPage({
                         {isEvaluating ? 'Çalışıyor…' : 'Çalıştır'}
                       </button>
 
-                      {showEvalPanel && evaluateResult && (
+                      {evaluateResult && !isEvaluating && (
                         <button
                           onClick={handleNavigateToChart}
                           className="flex items-center gap-1.5 rounded-md border border-line-strong px-3 py-1.5 text-sm text-content transition-colors ease-out hover:border-ink-500 hover:bg-surface-hover"
@@ -701,7 +775,7 @@ export default function StrategyPage({
 
                       {/* Aynı test aynı veriyle daha önce koşulduysa sunucu
                           kayıtlı sonucu döndürür (backend evaluation_cache). */}
-                      {showEvalPanel && evaluateResult?.from_cache && (
+                      {!isEvaluating && evaluateResult?.from_cache && (
                         <span
                           data-testid="eval-from-cache"
                           title="Strateji, ayarlar ve veri son testten beri değişmediği için kayıtlı sonuç gösteriliyor."
@@ -712,278 +786,14 @@ export default function StrategyPage({
                       )}
                     </div>
 
-                    {/* Hata */}
-                    {error && (
-                      <div className="flex-shrink-0 px-4 py-2">
-                        <p
-                          role="alert"
-                          className="rounded-md border border-loss-600/50 bg-loss-950 px-3 py-2 text-xs text-loss-300"
-                        >
-                          {error}
-                        </p>
-                      </div>
-                    )}
-
-                    {/* Çalışıyor durumu.
-                        Önceden burada sonuç gelene kadar hiçbir şey
-                        render edilmiyordu; boş panel siyah bir ekran gibi
-                        duruyordu. */}
-                    {isEvaluating && !evaluateResult && (
-                      <div className="flex flex-1 min-h-0 flex-col items-center justify-center gap-3 px-4 py-6 text-content-faint">
-                        <span className="h-6 w-6 animate-spin rounded-full border-2 border-line-strong border-t-accent-400" />
-                        <p className="text-xs">Strateji test ediliyor…</p>
-                      </div>
-                    )}
-
-                    {/* Sonuçlar */}
-                    {!isEvaluating && showEvalPanel && evaluateResult && (
-                      <div className="flex-1 min-h-0 flex flex-col px-4 py-2 overflow-hidden">
-                        {/* Özet metrikler.
-                            Önceden dokuz ayrı kart vardı (5 + 4); her biri bir
-                            etiket ve bir sayı taşıyordu, aralarındaki boşluk
-                            sayıları karşılaştırmayı zorlaştırıyordu. Tek bir
-                            ızgara, ayraçlarla bölünmüş: aynı bilgi, aynı taban
-                            çizgisi, yarısı kadar yer.
-
-                            Getiri tek başına yanıltıcıdır — aynı getiriyi %60
-                            düşüşle alan strateji aynı strateji değildir — bu
-                            yüzden risk metrikleri sonuçla aynı blokta durur. */}
-                        <div className="mb-2.5 flex-shrink-0 overflow-hidden rounded-lg border border-line">
-                          <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5">
-                            {[
-                              ['Test edilen mum', String(evaluateResult.total_bars), ''],
-                              ['Tamamlanan işlem', String(evaluateResult.total_trades || 0), ''],
-                              ['Kazanma oranı', `${(evaluateResult.win_rate || 0).toFixed(1)}%`, ''],
-                              [
-                                'Kazanan / kaybeden',
-                                `${evaluateResult.winning_trades || 0} / ${evaluateResult.losing_trades || 0}`,
-                                '',
-                              ],
-                              [
-                                'Net kâr / zarar',
-                                `${(evaluateResult.total_pnl_percent || 0) >= 0 ? '+' : ''}${(
-                                  evaluateResult.total_pnl_percent || 0
-                                ).toFixed(2)}%`,
-                                (evaluateResult.total_pnl_percent || 0) >= 0
-                                  ? 'text-profit-400'
-                                  : 'text-loss-400',
-                              ],
-                            ].map(([label, value, tone]) => (
-                              <div
-                                key={label}
-                                className="border-b border-r border-line-subtle px-3 py-2 last:border-r-0"
-                              >
-                                <dt className="text-2xs text-content-faint">{label}</dt>
-                                <dd className={`mt-1 font-mono text-sm ${tone || 'text-content-strong'}`}>
-                                  {value}
-                                </dd>
-                              </div>
-                            ))}
-                          </dl>
-
-                          {evaluateResult.performance && (
-                            <dl className="grid grid-cols-2 border-t border-line sm:grid-cols-4">
-                              {[
-                                [
-                                  'Max düşüş',
-                                  formatMetric(evaluateResult.performance.max_drawdown_pct, '%'),
-                                  'text-loss-400',
-                                  'Zirveden dibe en büyük özkaynak kaybı.',
-                                ],
-                                [
-                                  'Profit factor',
-                                  formatMetric(evaluateResult.performance.profit_factor),
-                                  '',
-                                  "Brüt kâr / brüt zarar. 1'in üstü kârlı.",
-                                ],
-                                [
-                                  'Sharpe',
-                                  formatMetric(evaluateResult.performance.sharpe_ratio),
-                                  '',
-                                  'Getirinin oynaklığa oranı; işlem bazlı, yıllıklandırılmamış.',
-                                ],
-                                [
-                                  'Son bakiye',
-                                  evaluateResult.performance.ending_balance.toLocaleString('tr-TR', {
-                                    maximumFractionDigits: 0,
-                                  }),
-                                  '',
-                                  '',
-                                ],
-                              ].map(([label, value, tone, hint]) => (
-                                <div
-                                  key={label}
-                                  title={hint || undefined}
-                                  className="border-r border-line-subtle px-3 py-2 last:border-r-0"
-                                >
-                                  <dt className="text-2xs text-content-faint">{label}</dt>
-                                  <dd className={`mt-1 font-mono text-sm ${tone || 'text-content-strong'}`}>
-                                    {value}
-                                  </dd>
-                                </div>
-                              ))}
-                            </dl>
-                          )}
-
-                          {/* Al-tut kıyası. Sembol zaten %60 yükseldiyse
-                              stratejinin %40 getirisi bir başarı değil. */}
-                          {evaluateResult.buy_and_hold?.return_pct != null && (
-                            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-t border-line bg-surface-raised px-3 py-2 text-xs">
-                              <span className="text-content-muted">
-                                Aynı dönemde al-tut{' '}
-                                <span className="font-mono text-content">
-                                  {evaluateResult.buy_and_hold.return_pct >= 0 ? '+' : ''}
-                                  {evaluateResult.buy_and_hold.return_pct.toFixed(2)}%
-                                </span>{' '}
-                                getirdi
-                              </span>
-                              <span
-                                className={`font-mono ${
-                                  (evaluateResult.outperformance_pct ?? 0) >= 0
-                                    ? 'text-profit-400'
-                                    : 'text-loss-400'
-                                }`}
-                              >
-                                {(evaluateResult.outperformance_pct ?? 0) >= 0
-                                  ? `Strateji ${(evaluateResult.outperformance_pct ?? 0).toFixed(2)}% önde`
-                                  : `Strateji ${Math.abs(evaluateResult.outperformance_pct ?? 0).toFixed(2)}% geride`}
-                              </span>
-                            </div>
-                          )}
-
-                          {/* Test sonunda hâlâ açık pozisyon. Yukarıdaki
-                              metriklere GİRMEZ (kâr/zarar gerçekleşmemiştir);
-                              gösterilmesinin sebebi, al-tut benzeri bir
-                              stratejinin aksi halde "0 işlem, %0 getiri"
-                              görünüp al-tut'un yüzlerce puan gerisinde
-                              sanılması. */}
-                          {evaluateResult.open_position && (
-                            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-t border-line bg-surface-raised px-3 py-2 text-xs">
-                              <span className="text-content-muted">
-                                Test sonunda{' '}
-                                <span
-                                  className={`font-medium ${
-                                    evaluateResult.open_position.side === 'LONG'
-                                      ? 'text-profit-400'
-                                      : 'text-loss-400'
-                                  }`}
-                                >
-                                  {evaluateResult.open_position.side === 'LONG' ? 'ALIŞ' : 'SATIŞ'}
-                                </span>{' '}
-                                pozisyonu açık —{' '}
-                                <span className="font-mono text-content">
-                                  {evaluateResult.open_position.entry_price}
-                                </span>{' '}
-                                girişli, {evaluateResult.open_position.bars_held} mumdur taşınıyor
-                              </span>
-                              <span
-                                className={`font-mono ${
-                                  evaluateResult.open_position.unrealized_pnl_percent >= 0
-                                    ? 'text-profit-400'
-                                    : 'text-loss-400'
-                                }`}
-                                title="Gerçekleşmemiş kâr/zarar — yukarıdaki metriklere dahil DEĞİLDİR"
-                              >
-                                {evaluateResult.open_position.unrealized_pnl_percent >= 0 ? '+' : ''}
-                                {evaluateResult.open_position.unrealized_pnl_percent.toFixed(2)}%
-                                <span className="ml-1 text-content-faint">(gerçekleşmemiş)</span>
-                              </span>
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Sinyal listesini dışa aktar */}
-                        {Array.isArray(evaluateResult.signals) && evaluateResult.signals.length > 0 && (
-                          <div className="mb-2 flex justify-end">
-                            <button
-                              onClick={() => exportSignalsCsv(evaluateResult)}
-                              className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-content-muted transition-colors ease-out hover:bg-surface-hover hover:text-content"
-                              title="Sinyal listesini CSV olarak indir (Excel uyumlu)"
-                            >
-                              <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
-                              CSV indir
-                            </button>
-                          </div>
-                        )}
-
-                        {/* Sinyal Listesi Tablosu */}
-                        {Array.isArray(evaluateResult.signals) && evaluateResult.signals.length > 0 && (
-                          /* Sayısal sütunlar sağa dayalı: bir fiyat listesinde
-                             basamaklar alt alta hizalanmazsa büyüklükleri gözle
-                             karşılaştırmak mümkün olmuyor. */
-                          /* Beş sütun dar ekranda okunaksız hâle gelecek kadar
-                             sıkışıyordu; tablo kendi kabında yatay kayar,
-                             sayfa gövdesi kaymaz. */
-                          <div className="custom-scrollbar min-h-0 flex-1 overflow-auto rounded-lg border border-line">
-                            <table className="w-full min-w-[560px] text-xs">
-                              <thead className="sticky top-0 z-10 bg-surface-raised">
-                                <tr className="text-2xs text-content-faint">
-                                  <th className="px-3 py-2 text-left font-normal">Zaman</th>
-                                  <th className="px-3 py-2 text-left font-normal">Sinyal</th>
-                                  <th className="px-3 py-2 text-right font-normal">Fiyat</th>
-                                  <th className="px-3 py-2 text-right font-normal">Kâr / zarar</th>
-                                  <th className="px-3 py-2 text-left font-normal">Karşılanan kurallar</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {evaluateResult.signals.slice(0, 100).map((signal, i) => (
-                                  <tr
-                                    key={i}
-                                    onClick={handleNavigateToChart}
-                                    className="cursor-pointer border-t border-line-subtle transition-colors ease-out hover:bg-surface-hover"
-                                    title="Tıklayarak grafiğe geçin ve sinyali görün"
-                                  >
-                                    <td className="px-3 py-1.5 font-mono text-content-muted">
-                                      {formatTimestamp(signal.timestamp)}
-                                    </td>
-                                    <td className="px-3 py-1.5">
-                                      <span
-                                        className={`flex items-center gap-1 ${
-                                          signal.signal === 'BUY' ? 'text-profit-400' : 'text-loss-400'
-                                        }`}
-                                      >
-                                        {signal.signal === 'BUY' ? (
-                                          <ArrowUpRight className="h-3 w-3" strokeWidth={2} />
-                                        ) : (
-                                          <ArrowDownRight className="h-3 w-3" strokeWidth={2} />
-                                        )}
-                                        {signal.signal}
-                                      </span>
-                                    </td>
-                                    <td className="px-3 py-1.5 text-right font-mono text-content">
-                                      {typeof signal.price === 'number' && !isNaN(signal.price)
-                                        ? signal.price.toFixed(2)
-                                        : '—'}
-                                    </td>
-                                    <td className="px-3 py-1.5 text-right font-mono">
-                                      {signal.signal === 'SELL' && typeof signal.pnl_percent === 'number' && !isNaN(signal.pnl_percent) ? (
-                                        <span
-                                          className={
-                                            signal.pnl_percent >= 0 ? 'text-profit-400' : 'text-loss-400'
-                                          }
-                                        >
-                                          {signal.pnl_percent >= 0 ? `+${signal.pnl_percent.toFixed(2)}%` : `${signal.pnl_percent.toFixed(2)}%`}
-                                        </span>
-                                      ) : (
-                                        <span className="text-content-faint">—</span>
-                                      )}
-                                    </td>
-                                    <td className="max-w-xs truncate px-3 py-1.5 font-mono text-2xs text-content-faint">
-                                      {Array.isArray(signal.conditions_met) ? signal.conditions_met.join(' & ') : ''}
-                                    </td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                            {evaluateResult.signals.length > 100 && (
-                              <p className="border-t border-line-subtle bg-surface-raised py-2 text-center text-2xs text-content-faint">
-                                İlk 100 sinyal gösteriliyor · {evaluateResult.signals.length - 100} sinyal daha var, tamamı CSV'de
-                              </p>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )}
+                    {/* Test durumu. Her durum bu panelin içinde kalır:
+                        bir hata ya da render hatası formu ve kuralları
+                        etkilemez (ErrorBoundary yalnızca bu bölümü sarar). */}
+                    <div className="flex-1 min-h-0 flex flex-col px-4 py-2 overflow-hidden">
+                      <ErrorBoundary fallbackTitle="Test sonucu gösterilemedi" resetKey={runKey ?? 'idle'}>
+                        {renderEvalBody()}
+                      </ErrorBoundary>
+                    </div>
                   </div>
                 </>
               )}

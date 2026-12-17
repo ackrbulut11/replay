@@ -6,6 +6,11 @@ import { logError } from '../services/eventLog';
 interface Props {
   children?: ReactNode;
   fallbackTitle?: string;
+  /**
+   * Değişince hata durumu sıfırlanır. Bir bölümü saran sınırda (ör. test
+   * sonucu) yeni veri geldiğinde "Yeniden Dene"ye basmadan toparlanılsın.
+   */
+  resetKey?: string | number;
 }
 
 interface State {
@@ -27,6 +32,12 @@ export class ErrorBoundary extends Component<Props, State> {
     console.error('Uncaught error in ErrorBoundary:', error, errorInfo);
     Sentry.captureException(error, { extra: { componentStack: errorInfo.componentStack } });
     logError('frontend_error', error, { componentStack: errorInfo.componentStack });
+  }
+
+  public componentDidUpdate(prevProps: Props) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false, error: null });
+    }
   }
 
   public handleReset = () => {

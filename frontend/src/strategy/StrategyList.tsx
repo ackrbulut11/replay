@@ -18,6 +18,8 @@ import {
   Check,
 } from 'lucide-react';
 import type { Strategy } from '../types/strategy';
+import type { AppError } from '../types/async';
+import { ErrorState } from '../components/ui/StateViews';
 import { strategyStore } from '../store/strategyStore';
 import { getTemplates, type StrategyTemplate } from '../services/strategyApi';
 
@@ -27,6 +29,8 @@ interface StrategyListProps {
   onSelect: (strategy: Strategy) => void;
   onNew: () => void;
   isLoading: boolean;
+  /** Liste/CRUD hatası (strategyStore.errorInfo). */
+  error?: AppError | null;
 }
 
 export default function StrategyList({
@@ -35,6 +39,7 @@ export default function StrategyList({
   onSelect,
   onNew,
   isLoading,
+  error,
 }: StrategyListProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -260,7 +265,22 @@ export default function StrategyList({
           bir çerçeve demekti. Satır yüksekliği düştü, aynı ekranda iki kat
           strateji görünüyor. */}
       <div className="custom-scrollbar flex-1 overflow-y-auto">
-        {isLoading ? (
+        {/* Silme/kopyalama gibi işlemler başarısız olduysa liste yerinde
+            kalır, hata üstte kapatılabilir şekilde görünür. */}
+        {error && strategies.length > 0 && (
+          <div className="p-3 pb-0">
+            <ErrorState
+              compact
+              testId="strategy-list-error"
+              error={error}
+              onDismiss={() => strategyStore.clearError()}
+            />
+          </div>
+        )}
+        {/* Yalnızca İLK yüklemede iskelet: kaydet/sil sırasında da
+            `isLoading` true oluyor ve dolu liste her seferinde iskelete
+            dönüp zıplıyordu. */}
+        {isLoading && strategies.length === 0 ? (
           /* Spinner yerine iskelet: liste satırlarının nereye geleceğini
              gösterir, boşluk zıplamaz. */
           <div className="space-y-px p-3">
@@ -271,8 +291,18 @@ export default function StrategyList({
               </div>
             ))}
           </div>
+        ) : error && strategies.length === 0 ? (
+          /* Yükleme hatası "Henüz strateji yok" diye görünmemeli: kullanıcı
+             stratejilerinin silindiğini sanırdı. */
+          <div className="p-3">
+            <ErrorState
+              testId="strategy-list-error"
+              error={error}
+              onRetry={() => void strategyStore.fetchStrategies()}
+            />
+          </div>
         ) : filteredStrategies.length === 0 ? (
-          <div className="px-4 py-10">
+          <div className="px-4 py-10" data-testid="strategy-list-empty">
             <p className="text-sm text-content-muted">
               {searchQuery ? 'Eşleşen strateji yok' : 'Henüz strateji yok'}
             </p>
@@ -281,6 +311,13 @@ export default function StrategyList({
                 ? 'Arama terimini kısaltmayı deneyin.'
                 : 'Yukarıdaki “Yeni” ile bir kural ağacı oluşturun; kaydettikten sonra geçmiş veride test edebilirsiniz.'}
             </p>
+            <button
+              type="button"
+              onClick={searchQuery ? () => setSearchQuery('') : onNew}
+              className="mt-3 rounded-md border border-line-strong px-3 py-1.5 text-xs text-content transition-colors ease-out hover:border-ink-500 hover:bg-surface-hover"
+            >
+              {searchQuery ? 'Aramayı temizle' : 'İlk stratejini oluştur'}
+            </button>
           </div>
         ) : (
           filteredStrategies.map((strategy, index) => {

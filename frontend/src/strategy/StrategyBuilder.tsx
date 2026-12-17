@@ -246,6 +246,12 @@ export default function StrategyBuilder({
         onSaved(result);
       }
 
+      // Store hatayı fırlatmaz, `error`'a yazıp null döner. Bu hata eskiden
+      // test panelinde (ortak `error`) görünüyordu; artık kaydın yanında.
+      if (!result) {
+        setSaveError(strategyStore.getState().error ?? 'Kaydetme hatası');
+      }
+
     } catch (err: unknown) {
       setSaveError(errorMessage(err, 'Kaydetme hatası'));
       logError('strategy_save_failed', err, { is_editing: isEditing, name });

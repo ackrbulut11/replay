@@ -66,6 +66,7 @@ TradingResearchPlatform/
 │   │   │
 │   │   ├── strategy/
 │   │   │   ├── StrategyBuilder.tsx
+│   │   │   ├── EvaluationResultView.tsx  # Tekli test sonucu + çalışıyor görünümü
 │   │   │   ├── ConditionEditor.tsx
 │   │   │   ├── PatternSearchPanel.tsx # Koşulun geçmişteki eşleşmeleri (Faz 3.5)
 │   │   │   └── StrategyList.tsx
@@ -106,7 +107,8 @@ TradingResearchPlatform/
 │   │       ├── candleCache.ts        # Tarayıcı mum önbelleği: saf mantık (anahtar, kuyruk birleştirme, LRU)
 │   │       ├── candleCacheIdb.ts     # Önbelleğin IndexedDB deposu + uygulama genelindeki tek örnek
 │   │       ├── delayedFlag.ts        # Spinner titreme önleme mantığı (React'ten bağımsız, test edilebilir)
-│   │       └── favoritePrefetch.ts   # Favorilerin hızlı penceresini boşta önbelleğe çeker
+│   │       ├── favoritePrefetch.ts   # Favorilerin hızlı penceresini boşta önbelleğe çeker
+│   │       └── format.ts             # Türkçe sayı/yüzde/para/tarih biçimi; tanımsız → "—"
 │   │
 │   └── e2e/                          # Playwright test senaryoları
 │

@@ -126,20 +126,34 @@ test('0 işlem üreten test hata değil, açıklamalı boş durum', async ({ pag
   expect(bodies[1].limit_bars).toBe(0);
 });
 
-test('aralıkta veri yoksa boş durum; tarih filtresi temizlenebilir', async ({ page }) => {
-  await setup(page, (route) =>
-    route.fulfill({
-      status: 404,
-      json: { detail: 'Belirtilen aralıkta veri bulunamadı', code: 'data_range_empty', message: 'Belirtilen aralıkta veri bulunamadı', source: 'data', retryable: false },
-    }),
-  );
+test('aralıkta veri yoksa boş durum; filtre kaldırılıp yeniden çalıştırılır', async ({ page }) => {
+  const bodies: Record<string, unknown>[] = [];
+  await setup(page, (route, body) => {
+    bodies.push(body);
+    return body.start
+      ? route.fulfill({
+          status: 404,
+          json: { detail: 'Belirtilen aralıkta veri bulunamadı', code: 'data_range_empty', message: 'Belirtilen aralıkta veri bulunamadı', source: 'data', retryable: false },
+        })
+      : route.fulfill({ json: evalResult() });
+  });
   await page.getByLabel('Başlangıç').fill('2001-01-01');
   await runButton(page).click();
   const empty = page.getByTestId('eval-empty-range');
   await expect(empty).toContainText('Seçilen aralıkta veri yok');
+  await expect(empty).toContainText('Bu tarih aralığında');
   await expect(page.getByRole('alert')).toHaveCount(0);
-  await empty.getByRole('button', { name: 'Tarih filtresini temizle' }).click();
+
+  // Filtre elle temizlense bile açıklama testin ayarlarına göre kalır
+  // ("sağlayıcı bu sembol için veri vermedi"ye dönmez).
+  await page.getByLabel('Başlangıç').fill('');
+  await expect(empty).toContainText('Bu tarih aralığında');
+  await page.getByLabel('Başlangıç').fill('2001-01-01');
+
+  await empty.getByRole('button', { name: 'Tarih filtresini kaldırıp çalıştır' }).click();
   await expect(page.getByLabel('Başlangıç')).toHaveValue('');
+  await expect(page.getByTestId('eval-result')).toBeVisible();
+  expect(bodies.at(-1)?.start).toBeUndefined();
 });
 
 test('kaynaklı hata, kod kopyalanabilir, tekrar dene çalışır; form korunur', async ({ page }) => {

@@ -147,10 +147,10 @@ function sameCombo(item: SingleEvaluationLogItem, strategyId: string, req: Evalu
 }
 
 /** Bir sonucun hangi duruma düştüğü: işlem yoksa ve açık pozisyon da yoksa "boş". */
-function settleRun(result: EvaluateResponse, requestKey: string): BacktestRun {
+function settleRun(result: EvaluateResponse, requestKey: string, request?: EvaluateRequest): BacktestRun {
   const trades = result.total_trades ?? 0;
   if (trades === 0 && !result.open_position) {
-    return { status: 'empty', reason: 'no_trades', requestKey, result };
+    return { status: 'empty', reason: 'no_trades', requestKey, result, request };
   }
   return {
     status: 'done',
@@ -418,7 +418,7 @@ export const strategyStore = {
       result.provider = params.provider;
       result.timeframe = params.timeframe;
 
-      setRun(settleRun(result, requestKey));
+      setRun(settleRun(result, requestKey, params));
       writeEvalSession({ strategyId: id, request: params, status: 'settled', previousExecutedAt: null });
 
       // Sunucu değerlendirmeyi kendisi geçmişe yazıyor (aynı strateji/parite/
@@ -449,7 +449,7 @@ export const strategyStore = {
       const error = toAppError(err, 'Değerlendirme başarısız');
       // Aralıkta hiç mum yok: kırmızı hata değil, "aralığı değiştir" boş durumu.
       if (error.code === 'data_range_empty') {
-        setRun({ status: 'empty', reason: 'empty_range', requestKey });
+        setRun({ status: 'empty', reason: 'empty_range', requestKey, request: params });
       } else {
         setRun({ status: 'error', error, requestKey });
       }
@@ -528,7 +528,7 @@ export const strategyStore = {
     const requestKey = item.request
       ? evaluationRequestKey(item.strategy_id, strategyStamp(item.strategy_id), item.request)
       : `history:${item.id}`;
-    setRun(settleRun(restored, requestKey));
+    setRun(settleRun(restored, requestKey, item.request));
   },
 
   /**

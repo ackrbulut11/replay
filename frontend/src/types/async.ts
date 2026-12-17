@@ -13,7 +13,7 @@
  * unutulduğunda `tsc` derlemeyi kırar.
  */
 
-import type { EvaluateResponse } from './strategy';
+import type { EvaluateRequest, EvaluateResponse } from './strategy';
 
 /** Boş sonucun nedeni — her biri farklı başlık/açıklama/aksiyon gerektirir. */
 export type EmptyReason =
@@ -85,6 +85,12 @@ export type BacktestRun =
       requestKey: string;
       /** `no_trades` durumunda test yine de bir sonuç (mum sayısı, al-tut) döndürür. */
       result?: EvaluateResponse;
+      /**
+       * Testi üreten istek. Açıklama/aksiyon formun ŞU ANKİ hâline değil
+       * buna göre seçilir: kullanıcı tarih filtresini temizleyince "aralıkta
+       * veri yok" metni "sağlayıcı bu sembol için veri vermedi"ye dönüyordu.
+       */
+      request?: EvaluateRequest;
     }
   | { status: 'error'; error: AppError; requestKey: string }
   | { status: 'done'; result: EvaluateResponse; requestKey: string; warnings: RunWarning[] }

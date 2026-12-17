@@ -404,7 +404,8 @@ export default function StrategyPage({
         );
       case 'empty':
         if (evalRun.reason === 'empty_range') {
-          const hasDateFilter = Boolean(evalStart || evalEnd);
+          // Testin kendi isteğine bakılır, formun şimdiki hâline değil.
+          const hasDateFilter = Boolean(evalRun.request?.start || evalRun.request?.end);
           return (
             <>
               {staleBanner}
@@ -416,7 +417,20 @@ export default function StrategyPage({
                     ? 'Bu tarih aralığında bu sembol için mum bulunamadı. Aralığı genişletin ya da tarih filtresini kaldırın.'
                     : 'Sağlayıcı bu sembol ve zaman dilimi için veri döndürmedi. Sembolü ya da zaman dilimini kontrol edin.'
                 }
-                action={hasDateFilter ? { label: 'Tarih filtresini temizle', onClick: handleClearDateFilter } : undefined}
+                action={
+                  hasDateFilter
+                    ? {
+                        // Temizleyip hemen yeniden çalıştırır: yalnızca
+                        // temizlemek kullanıcıyı "güncel değil" bandıyla
+                        // ikinci bir tıklamaya bırakıyordu.
+                        label: 'Tarih filtresini kaldırıp çalıştır',
+                        onClick: () => {
+                          handleClearDateFilter();
+                          void handleEvaluate({ start: undefined, end: undefined });
+                        },
+                      }
+                    : undefined
+                }
               />
             </>
           );

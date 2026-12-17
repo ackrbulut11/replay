@@ -16,7 +16,6 @@ import {
   TrendingUp,
   TrendingDown,
   Trash2,
-  AlertTriangle,
   Save,
   ChevronDown,
   Download,
@@ -27,18 +26,20 @@ import { logError } from '../services/eventLog';
 import type { JournalTrade, PerformanceReport, TradeStatus } from '../types/journal';
 import { csvNumber, csvTimestamp, downloadCsv } from '../utils/csv';
 import SessionComparisonPanel from '../journal/SessionComparison';
-import { errorMessage } from '../utils/errors';
+import { errorMessage, toAppError } from '../utils/errors';
+import { LOCALE, formatPercent as fmtPercent, isFiniteNumber } from '../utils/format';
+import { EmptyState, ErrorState } from '../components/ui/StateViews';
+import type { AppError } from '../types/async';
 
 const STARTING_BALANCE = 10000;
 
 function formatNumber(value?: number | null, digits = 2): string {
-  if (value === undefined || value === null) return '—';
-  return value.toLocaleString('tr-TR', { maximumFractionDigits: digits });
+  if (!isFiniteNumber(value)) return '—';
+  return value.toLocaleString(LOCALE, { maximumFractionDigits: digits });
 }
 
 function formatPercent(value?: number | null): string {
-  if (value === undefined || value === null) return '—';
-  return `${value.toFixed(2)}%`;
+  return fmtPercent(value);
 }
 
 function formatDateTime(value?: string | null): string {
@@ -121,7 +122,8 @@ export default function JournalPage() {
   const [trades, setTrades] = useState<JournalTrade[]>([]);
   const [performance, setPerformance] = useState<PerformanceReport | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  // Kaynak/retry bilgisiyle (ErrorState). Silme hatası da buraya düşer.
+  const [error, setError] = useState<AppError | null>(null);
   const [statusFilter, setStatusFilter] = useState<TradeStatus | ''>('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
@@ -136,7 +138,7 @@ export default function JournalPage() {
       setTrades(tradeList);
       setPerformance(report);
     } catch (err: unknown) {
-      setError(errorMessage(err, 'İşlem günlüğü yüklenemedi.'));
+      setError(toAppError(err, 'İşlem günlüğü yüklenemedi.'));
       logError('journal_load_failed', err);
     } finally {
       setLoading(false);
@@ -154,7 +156,7 @@ export default function JournalPage() {
       // Silinen işlem rapora dahildi; metrikleri tazele.
       setPerformance(await getPerformance({ startingBalance: STARTING_BALANCE }));
     } catch (err: unknown) {
-      setError(errorMessage(err, 'İşlem silinemedi.'));
+      setError(toAppError(err, 'İşlem silinemedi.'));
       logError('journal_delete_failed', err, { tradeId });
     }
   };
@@ -186,10 +188,12 @@ export default function JournalPage() {
       </div>
 
       {error && (
-        <div className="flex items-start gap-3 bg-loss-500/10 border border-loss-500/30 rounded-xl p-4">
-          <AlertTriangle className="w-5 h-5 text-loss-400 flex-shrink-0 mt-0.5" />
-          <p className="text-sm font-medium text-loss-300">{error}</p>
-        </div>
+        <ErrorState
+          testId="journal-error"
+          error={error}
+          onRetry={() => void load()}
+          onDismiss={() => setError(null)}
+        />
       )}
 
       {/*
@@ -270,17 +274,37 @@ export default function JournalPage() {
           </div>
         </div>
 
+        {/* İlk yüklemede satır boyunda iskelet: tablo gelince zıplamaz. */}
         {loading && trades.length === 0 && (
-          <div className="flex items-center gap-2 px-4 py-8 text-xs text-content-faint justify-center">
-            <div className="w-4 h-4 border-2 border-accent-500 border-t-transparent rounded-full animate-spin" />
-            Yükleniyor...
+          <div data-testid="journal-skeleton" aria-busy="true" className="divide-y divide-line-subtle">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <div key={i} className="flex items-center gap-4 px-4 py-2.5">
+                <div className="h-3 w-24 animate-pulse rounded-sm bg-ink-750" />
+                <div className="h-3 w-16 animate-pulse rounded-sm bg-ink-800" />
+                <div className="h-3 w-20 animate-pulse rounded-sm bg-ink-800" />
+                <div className="ml-auto h-3 w-12 animate-pulse rounded-sm bg-ink-750" />
+              </div>
+            ))}
           </div>
         )}
 
-        {!loading && trades.length === 0 && (
-          <div className="px-4 py-10 text-center text-xs text-content-faint">
-            Henüz işlem yok. Replay modunda bir pozisyon açtığınızda burada görünür.
-          </div>
+        {/* Yükleme hatası "henüz işlem yok" diye görünmesin. */}
+        {!loading && !error && trades.length === 0 && (
+          statusFilter ? (
+            <EmptyState
+              compact
+              testId="journal-empty-filtered"
+              title="Bu filtreye uyan işlem yok"
+              action={{ label: 'Filtreyi temizle', onClick: () => setStatusFilter('') }}
+            />
+          ) : (
+            <EmptyState
+              compact
+              testId="journal-empty"
+              title="Henüz işlem yok"
+              description="Replay modunda bir pozisyon açtığınızda burada görünür."
+            />
+          )
         )}
 
         {trades.length > 0 && (

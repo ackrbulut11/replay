@@ -17,17 +17,96 @@ import type {
   SingleEvaluationLogItem,
 } from '../types/strategy';
 import { strategyApi } from '../services/strategyApi';
-import { errorMessage } from '../utils/errors';
+import { errorMessage, isAbortError, toAppError } from '../utils/errors';
+import type { AppError, BacktestRun } from '../types/async';
 
 export interface StrategyState {
   strategies: Strategy[];
   activeStrategy: Strategy | null;
   indicators: IndicatorInfo[];
+  /**
+   * Tekli testin durumu — test panelinin tek kaynağı (bkz. types/async.ts).
+   * Aşağıdaki `evaluateResult`/`isEvaluating` bundan türetilir ve grafiğin
+   * sinyal okları gibi yalnızca "sonuç var mı" diye bakan yerler için durur.
+   */
+  evalRun: BacktestRun;
+  /** Grafikte çizilecek sonuç: `done` ya da işlemsiz (`no_trades`) testte dolu. */
   evaluateResult: EvaluateResponse | null;
   singleEvalHistory: SingleEvaluationLogItem[];
   isLoading: boolean;
   isEvaluating: boolean;
+  /**
+   * Strateji listesi/CRUD hatası. Test hataları BURAYA YAZILMAZ (evalRun'da):
+   * eskiden ikisi ortaktı ve strateji silme hatası test panelinde görünüyordu.
+   */
   error: string | null;
+  /** `error`'ın kaynak/retry bilgili hâli (liste hatasında ErrorState için). */
+  errorInfo: AppError | null;
+}
+
+/**
+ * Bir testin istek kimliği. Sonuç bu anahtarla saklanır; formdaki ayarlardan
+ * aynı yolla üretilen anahtar farklıysa sonuç "güncel değil" sayılır.
+ *
+ * Stratejinin `updated_at`'i de dahil: kurallar kaydedilip değiştiğinde de
+ * eski sonuç bayatlar. Anahtar sırası sabit tutulur (JSON.stringify nesne
+ * sırasına duyarlı).
+ */
+export function evaluationRequestKey(
+  strategyId: string,
+  strategyStamp: string | undefined,
+  params: EvaluateRequest,
+): string {
+  const keys = params.param_overrides ? Object.keys(params.param_overrides).sort() : [];
+  // `{}` ile hiç verilmemiş aynı şey: ikisi de stratejinin varsayılanları.
+  const overrides = keys.length > 0 ? keys.map((k) => [k, params.param_overrides![k]]) : null;
+  return JSON.stringify([
+    strategyId,
+    strategyStamp ?? '',
+    params.provider,
+    params.symbol.toUpperCase(),
+    params.timeframe,
+    params.start || null,
+    params.end || null,
+    params.limit_bars ?? null,
+    Boolean(params.allow_short),
+    overrides,
+    // starting_balance/sizing bilerek YOK: test paneli bunları göndermiyor
+    // (sunucu varsayılanı), ama sunucunun kaydettiği geçmiş istek
+    // varsayılanlarla dolu döner — dahil edilseydi geçmişten açılan her
+    // sonuç sebepsiz yere "güncel değil" görünürdü.
+  ]);
+}
+
+function strategyStamp(id: string): string | undefined {
+  const s = currentState.strategies.find((x) => x.id === id) ??
+    (currentState.activeStrategy?.id === id ? currentState.activeStrategy : null);
+  return s?.updated_at;
+}
+
+/** Bir sonucun hangi duruma düştüğü: işlem yoksa ve açık pozisyon da yoksa "boş". */
+function settleRun(result: EvaluateResponse, requestKey: string): BacktestRun {
+  const trades = result.total_trades ?? 0;
+  if (trades === 0 && !result.open_position) {
+    return { status: 'empty', reason: 'no_trades', requestKey, result };
+  }
+  return {
+    status: 'done',
+    result,
+    requestKey,
+    warnings: (result.warnings ?? []).map((w) => ({ code: w.code, message: w.message })),
+  };
+}
+
+/** `evalRun`'dan türetilen eski alanlar ile birlikte yazar (ikisi ayrışmasın). */
+function setRun(run: BacktestRun, extra: Partial<StrategyState> = {}) {
+  setState({
+    ...extra,
+    evalRun: run,
+    isEvaluating: run.status === 'running',
+    evaluateResult:
+      run.status === 'done' ? run.result : run.status === 'empty' ? run.result ?? null : null,
+  });
 }
 
 /** Kayıt kimliği: aynı strateji + parite + timeframe için tek kayıt tutulur. */
@@ -67,12 +146,14 @@ export const INITIAL_STRATEGY_STATE: StrategyState = {
   strategies: [],
   activeStrategy: null,
   indicators: [],
+  evalRun: { status: 'idle' },
   evaluateResult: null,
   // Giriş yapıldığında sunucudan yüklenir (fetchEvalHistory).
   singleEvalHistory: [],
   isLoading: false,
   isEvaluating: false,
   error: null,
+  errorInfo: null,
 };
 
 type Listener = (state: StrategyState) => void;
@@ -99,6 +180,16 @@ function setState(partial: Partial<StrategyState>) {
  * yeni sembolün sinyallerinin üzerine yazılıyordu.
  */
 let evaluateSeq = 0;
+/** Sürmekte olan testin iptali (yeni test başlarken ya da kullanıcı isteğiyle). */
+let evaluateAbort: AbortController | null = null;
+
+/**
+ * İstemci tarafı zaman aşımı. Tekli test senkron bir uç ve yerelde saniyenin
+ * altında bitiyor; Render uykudan dönerken ilk istek onlarca saniye
+ * sürebiliyor. Bu süreyi aşan istek kesilir ve yeniden denenebilir bir
+ * hata gösterilir — sonsuz dönen spinner yerine.
+ */
+export const EVALUATE_TIMEOUT_MS = 120_000;
 
 export const strategyStore = {
   getState: (): StrategyState => currentState,
@@ -113,7 +204,7 @@ export const strategyStore = {
   // ─── Strateji Listesi ─────────────────────────────────────────────────
 
   fetchStrategies: async () => {
-    setState({ isLoading: true, error: null });
+    setState({ isLoading: true, error: null, errorInfo: null });
     try {
       const strategies = await strategyApi.getStrategies();
       const savedOrderStr = localStorage.getItem('replay_strategy_order');
@@ -141,7 +232,7 @@ export const strategyStore = {
       setState({ strategies: sorted, isLoading: false });
     } catch (err: unknown) {
       if (err instanceof SessionChangedError) return;
-      setState({ isLoading: false, error: errorMessage(err, 'Stratejiler yüklenemedi') });
+      setState({ isLoading: false, error: errorMessage(err, 'Stratejiler yüklenemedi'), errorInfo: toAppError(err, 'Stratejiler yüklenemedi') });
     }
   },
 
@@ -157,7 +248,7 @@ export const strategyStore = {
   // ─── CRUD İşlemleri ───────────────────────────────────────────────────
 
   createStrategy: async (data: StrategyCreateRequest): Promise<Strategy | null> => {
-    setState({ isLoading: true, error: null });
+    setState({ isLoading: true, error: null, errorInfo: null });
     try {
       const result = await strategyApi.createStrategy(data);
       const strategy = result.strategy;
@@ -171,13 +262,13 @@ export const strategyStore = {
       return strategy;
     } catch (err: unknown) {
       if (err instanceof SessionChangedError) return null;
-      setState({ isLoading: false, error: errorMessage(err, 'Strateji oluşturulamadı') });
+      setState({ isLoading: false, error: errorMessage(err, 'Strateji oluşturulamadı'), errorInfo: toAppError(err, 'Strateji oluşturulamadı') });
       return null;
     }
   },
 
   updateStrategy: async (id: string, data: StrategyUpdateRequest): Promise<Strategy | null> => {
-    setState({ isLoading: true, error: null });
+    setState({ isLoading: true, error: null, errorInfo: null });
     try {
       const result = await strategyApi.updateStrategy(id, data);
       const updated = result.strategy;
@@ -189,13 +280,13 @@ export const strategyStore = {
       return updated;
     } catch (err: unknown) {
       if (err instanceof SessionChangedError) return null;
-      setState({ isLoading: false, error: errorMessage(err, 'Strateji güncellenemedi') });
+      setState({ isLoading: false, error: errorMessage(err, 'Strateji güncellenemedi'), errorInfo: toAppError(err, 'Strateji güncellenemedi') });
       return null;
     }
   },
 
   deleteStrategy: async (id: string): Promise<boolean> => {
-    setState({ isLoading: true, error: null });
+    setState({ isLoading: true, error: null, errorInfo: null });
     try {
       await strategyApi.deleteStrategy(id);
       setState({
@@ -206,7 +297,7 @@ export const strategyStore = {
       return true;
     } catch (err: unknown) {
       if (err instanceof SessionChangedError) return false;
-      setState({ isLoading: false, error: errorMessage(err, 'Strateji silinemedi') });
+      setState({ isLoading: false, error: errorMessage(err, 'Strateji silinemedi'), errorInfo: toAppError(err, 'Strateji silinemedi') });
       return false;
     }
   },
@@ -214,16 +305,37 @@ export const strategyStore = {
   // ─── Aktif Strateji ───────────────────────────────────────────────────
 
   setActiveStrategy: (strategy: Strategy | null) => {
-    setState({ activeStrategy: strategy, evaluateResult: null });
+    // Aynı strateji yeniden seçildi (ör. kaydedildikten sonra): sonuç
+    // silinmez. Kurallar değiştiyse `updated_at` da değiştiği için istek
+    // anahtarı tutmaz ve sonuç "güncel değil" olarak gösterilir.
+    if (strategy && strategy.id === currentState.activeStrategy?.id) {
+      setState({ activeStrategy: strategy });
+      return;
+    }
+    // Strateji değişince önceki stratejinin sürmekte olan testi de anlamsız.
+    evaluateAbort?.abort();
+    evaluateSeq += 1;
+    setRun({ status: 'idle' }, { activeStrategy: strategy });
   },
 
   // ─── Değerlendirme ────────────────────────────────────────────────────
 
   evaluateStrategy: async (id: string, params: EvaluateRequest): Promise<EvaluateResponse | null> => {
+    // Önceki istek iptal edilir; yine de dönerse sıra numarası tutmaz.
+    evaluateAbort?.abort();
+    const controller = new AbortController();
+    evaluateAbort = controller;
     const seq = ++evaluateSeq;
-    setState({ isEvaluating: true, error: null, evaluateResult: null });
+    const requestKey = evaluationRequestKey(id, strategyStamp(id), params);
+
+    setRun({ status: 'running', startedAt: Date.now(), requestKey });
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, EVALUATE_TIMEOUT_MS);
     try {
-      const result = await strategyApi.evaluateStrategy(id, params);
+      const result = await strategyApi.evaluateStrategy(id, params, controller.signal);
       // Bu arada daha yeni bir değerlendirme başladıysa ya da sonuç temizlendiyse
       // bu yanıt artık kimsenin beklediği şey değil.
       if (seq !== evaluateSeq) return null;
@@ -231,7 +343,7 @@ export const strategyStore = {
       result.provider = params.provider;
       result.timeframe = params.timeframe;
 
-      setState({ evaluateResult: result, isEvaluating: false });
+      setRun(settleRun(result, requestKey));
 
       // Sunucu değerlendirmeyi kendisi geçmişe yazıyor (aynı strateji/parite/
       // timeframe için eski kaydın üzerine); güncel listeyi oradan tazele.
@@ -241,9 +353,48 @@ export const strategyStore = {
     } catch (err: unknown) {
       if (err instanceof SessionChangedError) return null;
       if (seq !== evaluateSeq) return null;
-      setState({ isEvaluating: false, error: errorMessage(err, 'Değerlendirme başarısız') });
+      if (timedOut) {
+        setRun({
+          status: 'error',
+          requestKey,
+          error: {
+            code: 'client_timeout',
+            message: `Test ${EVALUATE_TIMEOUT_MS / 1000} saniyede tamamlanmadı. Sunucu meşgul ya da uykudan uyanıyor olabilir; daha kısa bir aralıkla tekrar deneyin.`,
+            source: 'network',
+            retryable: true,
+          },
+        });
+        return null;
+      }
+      if (isAbortError(err)) return null;
+      const error = toAppError(err, 'Değerlendirme başarısız');
+      // Aralıkta hiç mum yok: kırmızı hata değil, "aralığı değiştir" boş durumu.
+      if (error.code === 'data_range_empty') {
+        setRun({ status: 'empty', reason: 'empty_range', requestKey });
+      } else {
+        setRun({ status: 'error', error, requestKey });
+      }
       return null;
+    } finally {
+      clearTimeout(timer);
+      if (evaluateAbort === controller) evaluateAbort = null;
     }
+  },
+
+  /**
+   * Sürmekte olan testi iptal eder.
+   *
+   * Yalnızca İSTEMCİ tarafında: istek kesilir ve sonucu yok sayılır, ama
+   * sunucu hesaplamayı bitirir (senkron uç; iptal edilebilir bir iş kuyruğu
+   * yok). Sunucu sonucu geçmişe yine yazar.
+   */
+  cancelEvaluation: () => {
+    const run = currentState.evalRun;
+    if (run.status !== 'running') return;
+    evaluateAbort?.abort();
+    evaluateAbort = null;
+    evaluateSeq += 1;
+    setRun({ status: 'cancelled', requestKey: run.requestKey });
   },
 
   loadSingleEvalHistoryItem: (item: SingleEvaluationLogItem) => {
@@ -255,7 +406,14 @@ export const strategyStore = {
       provider: item.result.provider || item.provider,
       timeframe: item.result.timeframe || item.timeframe,
     };
-    setState({ evaluateResult: restored, error: null, isEvaluating: false });
+    evaluateAbort?.abort();
+    evaluateSeq += 1;
+    // İsteği bilinmeyen eski kayıtların anahtarı hiçbir formla eşleşmez:
+    // "güncel değil" gösterilir — hangi ayarlarla üretildiğini bilmiyoruz.
+    const requestKey = item.request
+      ? evaluationRequestKey(item.strategy_id, strategyStamp(item.strategy_id), item.request)
+      : `history:${item.id}`;
+    setRun(settleRun(restored, requestKey));
   },
 
   /**
@@ -330,14 +488,16 @@ export const strategyStore = {
   clearEvaluateResult: () => {
     // Sürmekte olan bir değerlendirme varsa onun sonucu temizlenmiş grafiğe
     // sonradan geri gelmesin.
+    evaluateAbort?.abort();
+    evaluateAbort = null;
     evaluateSeq += 1;
-    setState({ evaluateResult: null, isEvaluating: false });
+    setRun({ status: 'idle' });
   },
 
   // ─── Hata Temizleme ───────────────────────────────────────────────────
 
   clearError: () => {
-    setState({ error: null });
+    setState({ error: null, errorInfo: null });
   },
 };
 
@@ -357,6 +517,9 @@ export function useStrategyStore(): StrategyState {
 }
 
 window.addEventListener('replay:session-cleared', () => {
+  evaluateAbort?.abort();
+  evaluateAbort = null;
+  evaluateSeq += 1;
   currentState = { ...INITIAL_STRATEGY_STATE };
   notify();
 });

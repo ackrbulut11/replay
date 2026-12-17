@@ -284,6 +284,19 @@ export interface EvaluateResponse {
    * veri içeriği) daha önce üretilmiş kayıttan döndürdü.
    */
   from_cache?: boolean;
+  /**
+   * Test tamamlandı ama bir kısıtla — hata değil, sonucun üstünde uyarı
+   * (ör. `fewer_bars`: istenenden az mum bulundu). Bkz. backend
+   * `_coverage_warnings`.
+   */
+  warnings?: EvaluateWarning[];
+}
+
+export interface EvaluateWarning {
+  code: string;
+  message: string;
+  requested?: number | string;
+  actual?: number | string;
 }
 
 export interface OpenPositionInfo {

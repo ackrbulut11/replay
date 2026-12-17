@@ -61,11 +61,13 @@ export async function deleteStrategy(id: string): Promise<{ message: string }> {
 
 export async function evaluateStrategy(
   id: string,
-  params: EvaluateRequest
+  params: EvaluateRequest,
+  signal?: AbortSignal
 ): Promise<EvaluateResponse> {
   return request(`${API_BASE}/${id}/evaluate`, {
     method: 'POST',
     body: JSON.stringify(params),
+    signal,
   });
 }
 

@@ -40,9 +40,13 @@ Tamamlanan maddeleri `[x]` yaparak işaretleyin.
   (güvenli varsayılan, ama admin paneli kullanılamaz); yanlış e-posta girilirse yanlış hesap
   admin yetkisi kazanır. `.env.example` içindeki formatı takip edin (virgülle ayrılmış liste).
 
-- [ ] **Backend testleri ve lint CI'ya eklenmeli.**
-  [.github/workflows/build.yml](.github/workflows/build.yml) şu an yalnızca frontend build'i
-  çalıştırıyor. Bu oturumda admin panelindeki `/stats` ve `/users` uçlarının **her açılışta 500
+- [x] **Backend testleri ve lint CI'ya eklenmeli.**
+  **Tamamlandı:** [.github/workflows/build.yml](.github/workflows/build.yml) backend işinde
+  `ruff check`, `python -c "import main"` ve `python -m unittest discover -s tests -t .`
+  çalıştırıyor; admin uçları [tests/test_admin_api.py](backend/tests/test_admin_api.py) ile
+  kapsanıyor. Aşağıdaki not, maddenin neden açıldığını kayıt için tutar.
+
+  (Eski durum) CI yalnızca frontend build'i çalıştırıyordu. Bu oturumda admin panelindeki `/stats` ve `/users` uçlarının **her açılışta 500
   verdiği** bir bug bulundu (`Alert.is_active` diye var olmayan bir kolona erişiyordu) — hiçbir
   test bunu yakalamadı çünkü admin route'ları için test dosyası hiç yok. En azından
   strateji/alarm/admin uçları için smoke test'ler ve CI'da `python -m unittest` + `ruff check`

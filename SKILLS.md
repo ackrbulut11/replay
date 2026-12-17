@@ -44,7 +44,7 @@ Bu dosya, projenin farklı katmanlarında çalışırken uyulması gereken tekni
 
 ## Test
 
-- Backend: `unittest` (pytest değil), her engine (`replay`, `rules`, `scanner`, `backtest`) için ayrı test dosyası; `tests/` dizininde `__init__.py` olmadığından `unittest discover` çalışmaz, modüller isimle çalıştırılır (bkz. `CLAUDE.md` Commands).
+- Backend: `unittest` (pytest değil), her engine (`replay`, `rules`, `scanner`, `backtest`) için ayrı test dosyası; tüm paket `backend/` dizininden `python -m unittest discover -s tests -t .` ile çalışır — CI de bunu kullanır, elle yazılmış modül listesi yeni test dosyalarını dışarıda bırakıyordu (bkz. `CLAUDE.md` Commands).
 - Frontend: component testleri + `e2e/` altında Playwright ile kritik akışlar (replay oynatma, strateji oluşturma, backtest çalıştırma).
 - Yeni bir rule/indicator eklerken en az bir unit test zorunlu.
 

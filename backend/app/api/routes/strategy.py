@@ -306,14 +306,7 @@ def evaluate_strategy(
         end_dt = utc_now()
 
     limit_bars = request.limit_bars if request.limit_bars is not None else 1000
-    warnings: List[Dict[str, Any]] = []
     if limit_bars > MAX_LIMIT_BARS:
-        warnings.append({
-            "code": "limit_capped",
-            "message": f"Mum sayısı üst sınıra indirildi: {limit_bars:,} yerine {MAX_LIMIT_BARS:,}.",
-            "requested": limit_bars,
-            "actual": MAX_LIMIT_BARS,
-        })
         limit_bars = MAX_LIMIT_BARS
 
     if request.start:
@@ -388,10 +381,15 @@ def evaluate_strategy(
             502, str(e), code="multi_tf_unavailable", source="data", retryable=True,
         )
 
+    # Kapsama uyarısı KIRPMADAN ÖNCE hesaplanır: başlangıç tarihi verilmiş
+    # ve son N mum alınmışsa ilk mum doğal olarak geç başlar — bu sağlayıcının
+    # geçmişinin kısa olduğunu göstermez (gerçek veriyle yakalandı: WIFUSDT,
+    # başlangıç 2020, 1000 mum → "veri 2024-03-23'te başlıyor" deniyordu,
+    # oysa listeleme 2024-03-05).
+    warnings = _coverage_warnings(df, request, limit_bars, start_dt)
+
     if limit_bars > 0 and len(df) > limit_bars:
         df = df.tail(limit_bars).reset_index(drop=True)
-
-    warnings.extend(_coverage_warnings(df, request, limit_bars, start_dt))
 
     # Aynı test aynı veriyle daha önce koşulduysa kayıtlı sonucu kullan
     # (bkz. engines/evaluation_cache.py). İz, veri YÜKLENDİKTEN sonra alınır:
@@ -458,6 +456,11 @@ def evaluate_strategy(
 _BAR_DAYS = {"1m": 1 / 1440, "5m": 5 / 1440, "15m": 15 / 1440, "1h": 1 / 24, "4h": 4 / 24, "1d": 1, "1w": 7}
 
 
+def _tr_int(value: int) -> str:
+    """Türkçe binlik ayırıcı: 10000 → "10.000" (Python'un `:,` biçimi "10,000" verir)."""
+    return f"{value:,}".replace(",", ".")
+
+
 def _coverage_warnings(df, request: EvaluateRequest, limit_bars: int, start_dt: datetime) -> List[Dict[str, Any]]:
     """
     Test tamamlandı ama istenenden AZ veriyle: hata değil, uyarı.
@@ -475,7 +478,7 @@ def _coverage_warnings(df, request: EvaluateRequest, limit_bars: int, start_dt: 
         warnings.append({
             "code": "fewer_bars",
             "message": (
-                f"İstenen {limit_bars:,} mumun yalnızca {len(df):,} tanesi bulundu "
+                f"İstenen {_tr_int(limit_bars)} mumun yalnızca {_tr_int(len(df))} tanesi bulundu "
                 "(sağlayıcının geçmişi ya da saklama sınırı)."
             ),
             "requested": limit_bars,

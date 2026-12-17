@@ -103,6 +103,12 @@ class TestCoverageWarnings(unittest.TestCase):
         self.assertEqual([x["code"] for x in w], ["fewer_bars"])
         self.assertEqual((w[0]["requested"], w[0]["actual"]), (1000, 200))
 
+    def test_fewer_bars_message_uses_turkish_thousands_separator(self):
+        w = strategy_routes._coverage_warnings(_frame(1018), self.req(limit_bars=10000), 10000, datetime(2020, 1, 1))
+        self.assertIn("10.000", w[0]["message"])
+        self.assertIn("1.018", w[0]["message"])
+        self.assertNotIn("10,000", w[0]["message"])
+
     def test_enough_bars_no_warning(self):
         self.assertEqual(
             strategy_routes._coverage_warnings(_frame(300), self.req(limit_bars=300), 300, datetime(2020, 1, 1)), [],
@@ -218,6 +224,14 @@ class TestEvaluateEndpointErrors(unittest.TestCase):
         second = self.post(limit_bars=500).json()
         self.assertTrue(second["from_cache"])
         self.assertEqual([w["code"] for w in second["warnings"]], ["fewer_bars"])
+
+    def test_start_with_bar_limit_does_not_claim_short_history(self):
+        """Başlangıç + son N mum: kırpma yüzünden geç başlayan ilk mum uyarı değildir."""
+        self.load_mock.side_effect = lambda **_: _frame(400, start="2024-01-01")
+        r = self.post(start="2024-01-01", limit_bars=300)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["warnings"], [])
+        self.assertEqual(r.json()["total_bars"], 300)
 
     def test_full_coverage_has_no_warnings(self):
         self.load_mock.side_effect = lambda **_: _frame(400)

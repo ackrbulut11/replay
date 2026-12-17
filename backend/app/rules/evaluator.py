@@ -328,15 +328,41 @@ class _CompiledOperand:
       `rising`/`falling`'in ek geriye bakışı HEDEF eksende uygulanır.
     """
 
-    __slots__ = ("values", "mapping", "target", "offset", "warmup", "n")
+    # Değerler numpy dizisi olarak tutulur (`*_arr`); bar bazında Python
+    # okuması gerektiğinde liste hâli BİR KEZ, ilk erişimde kurulur. Eskiden
+    # her derlemede dizi → liste → dizi dönüşümü yapılıyordu (koşul derleme
+    # süresinin büyük kısmı).
+    __slots__ = ("values_arr", "mapping_arr", "target_arr", "_values", "_mapping", "_target",
+                 "offset", "warmup", "n")
 
     def __init__(self, values=None, mapping=None, target=None, offset=0, warmup=0, n=0):
-        self.values = values
-        self.mapping = mapping
-        self.target = target
+        self.values_arr = _readonly(values, float)
+        self.mapping_arr = _readonly(mapping, np.int64)
+        self.target_arr = _readonly(target, float)
+        self._values = None
+        self._mapping = None
+        self._target = None
         self.offset = offset
         self.warmup = warmup
         self.n = n
+
+    @property
+    def values(self):
+        if self._values is None and self.values_arr is not None:
+            self._values = self.values_arr.tolist()
+        return self._values
+
+    @property
+    def mapping(self):
+        if self._mapping is None and self.mapping_arr is not None:
+            self._mapping = self.mapping_arr.tolist()
+        return self._mapping
+
+    @property
+    def target(self):
+        if self._target is None and self.target_arr is not None:
+            self._target = self.target_arr.tolist()
+        return self._target
 
     def at(self, i: int, extra: int = 0) -> float:
         if self.mapping is None:
@@ -352,16 +378,31 @@ class _CompiledOperand:
         return self.target[idx]
 
     def full(self) -> np.ndarray:
-        """Ek geriye bakışsız, bütün barlar için değer dizisi."""
-        if self.mapping is None:
-            return np.asarray(self.values, dtype=float)
-        mapping = np.asarray(self.mapping, dtype=np.int64) - self.offset
-        target = np.asarray(self.target, dtype=float)
+        """Ek geriye bakışsız, bütün barlar için değer dizisi (salt okunur)."""
+        if self.mapping_arr is None:
+            return self.values_arr
+        mapping = self.mapping_arr - self.offset
+        target = self.target_arr
         ok = (mapping >= 0) & (mapping >= self.warmup) & (mapping < len(target))
         out = np.full(len(mapping), np.nan)
         if len(target):
             out[ok] = target[mapping[ok]]
         return out
+
+
+def _readonly(values, dtype):
+    """Diziyi (gerekirse dönüştürüp) salt okunur yapar; None geçer.
+
+    Derlenmiş diziler önbellekte paylaşılır; yanlışlıkla yerinde yazılırsa
+    başka bir koşulun sonucu sessizce bozulurdu — bunun yerine hata alınır.
+    """
+    if values is None:
+        return None
+    arr = np.asarray(values, dtype=dtype)
+    if arr.flags.writeable:
+        arr = arr.view()
+        arr.flags.writeable = False
+    return arr
 
 
 def _to_float_array(values) -> np.ndarray:
@@ -419,7 +460,7 @@ def _compile_operand(operand, df, params, multi_tf_data, cache, depth=0):
         raw = operand.get("value")
         if raw is None:
             raise ValueError("Value operandında 'value' alanı zorunludur")
-        return _CompiledOperand(values=[float(resolve_parameter(raw, params))] * n, n=n)
+        return _CompiledOperand(values=np.full(n, float(resolve_parameter(raw, params))), n=n)
 
     if op_type == "expr":
         if _contains_pnl(operand):
@@ -445,7 +486,7 @@ def _compile_operand(operand, df, params, multi_tf_data, cache, depth=0):
             else:
                 combined = np.where(right == 0, np.nan, left / np.where(right == 0, 1.0, right))
         combined = np.where(np.isnan(left) | np.isnan(right), np.nan, combined)
-        return _CompiledOperand(values=_shift(combined, offset).tolist(), n=n)
+        return _CompiledOperand(values=_shift(combined, offset), n=n)
 
     if op_type not in ("price", "indicator"):
         raise ValueError("eski yola bırak")
@@ -460,12 +501,12 @@ def _compile_operand(operand, df, params, multi_tf_data, cache, depth=0):
         if timeframe:
             target_df = (multi_tf_data or {}).get(timeframe)
             if target_df is None:
-                return _CompiledOperand(values=[math.nan] * n, n=n)
-            target = _to_float_array(target_df[field]).tolist()
+                return _CompiledOperand(values=np.full(n, math.nan), n=n)
+            target = _to_float_array(target_df[field])
             mapping = _cached_index_map(df, target_df, timeframe, cache)
             return _CompiledOperand(mapping=mapping, target=target, offset=offset, n=n)
         values = _to_float_array(df[field])
-        return _CompiledOperand(values=_shift(values, offset).tolist(), n=n)
+        return _CompiledOperand(values=_shift(values, offset), n=n)
 
     name = operand.get("name")
     if name is None:
@@ -476,20 +517,20 @@ def _compile_operand(operand, df, params, multi_tf_data, cache, depth=0):
     if timeframe:
         target_df = (multi_tf_data or {}).get(timeframe)
         if target_df is None:
-            return _CompiledOperand(values=[math.nan] * n, n=n)
+            return _CompiledOperand(values=np.full(n, math.nan), n=n)
         # Isınma maskesi dizinin içinde; `warmup=0` yeterli.
-        target = _indicator_array(name, target_df, period, field, cache).tolist()
+        target = _indicator_array(name, target_df, period, field, cache)
         mapping = _cached_index_map(df, target_df, timeframe, cache)
         return _CompiledOperand(mapping=mapping, target=target, offset=offset, n=n)
     values = _indicator_array(name, df, period, field, cache)
-    return _CompiledOperand(values=_shift(values, offset).tolist(), n=n)
+    return _CompiledOperand(values=_shift(values, offset), n=n)
 
 
-def _cached_index_map(df, target_df, timeframe, cache) -> list[int]:
+def _cached_index_map(df, target_df, timeframe, cache) -> np.ndarray:
     key = (ARRAY_MODE_KEY, "tf_map", id(df), id(target_df), timeframe)
     mapping = cache.get(key)
     if mapping is None:
-        mapping = multi_tf_index_map(df, target_df, timeframe).tolist()
+        mapping = _readonly(multi_tf_index_map(df, target_df, timeframe), np.int64)
         cache[key] = mapping
     return mapping
 
@@ -653,22 +694,37 @@ _MAX_VECTOR_LOOKBACK = 1_000_000_000
 class _CompiledCondition:
     """Bir koşulun bütün barlar için sonucu ve doğru olduğundaki açıklaması."""
 
-    __slots__ = ("results", "desc")
+    __slots__ = ("arr", "_results", "desc")
 
-    def __init__(self, results: list[bool], desc: str):
-        self.results = results
+    def __init__(self, results, desc: str):
+        self.arr = _readonly(results, bool)
+        self._results = None
         self.desc = desc
+
+    @property
+    def results(self) -> list[bool]:
+        # Bar bazında okuma için liste hâli, ilk erişimde bir kez.
+        if self._results is None:
+            self._results = self.arr.tolist()
+        return self._results
 
 
 class _CompiledGroup:
     """Bir grubun bütün barlar için sonucu; açıklama yalnızca gerektiğinde kurulur."""
 
-    __slots__ = ("results", "items")
+    __slots__ = ("arr", "_results", "items")
 
-    def __init__(self, results: list[bool], items: list):
-        self.results = results
+    def __init__(self, results, items: list):
+        self.arr = _readonly(results, bool)
+        self._results = None
         # (öğe türü, derlenmiş öğe, alt grup mantığı) — açıklama üretimi için.
         self.items = items
+
+    @property
+    def results(self) -> list[bool]:
+        if self._results is None:
+            self._results = self.arr.tolist()
+        return self._results
 
     def met(self, bar_index: int) -> list[str]:
         """`evaluate_group`'un döndürdüğü karşılanan koşul listesi (grup DOĞRUYKEN)."""
@@ -772,7 +828,7 @@ def _compile_condition(condition, df, params, multi_tf_data, cache):
         desc = f"{left_desc} between {right_desc} - {_operand_description(condition.get('right2', {}))}"
     else:
         desc = f"{left_desc} {operator_name} {right_desc}"
-    return _CompiledCondition(result.tolist(), desc)
+    return _CompiledCondition(result, desc)
 
 
 def _lookback_values(compiled: _CompiledOperand, lookback: np.ndarray) -> np.ndarray:
@@ -780,14 +836,14 @@ def _lookback_values(compiled: _CompiledOperand, lookback: np.ndarray) -> np.nda
     n = compiled.n
     idx = np.arange(n, dtype=np.int64)
     out = np.full(n, np.nan)
-    if compiled.mapping is None:
-        values = np.asarray(compiled.values, dtype=float)
+    if compiled.mapping_arr is None:
+        values = compiled.values_arr
         j = idx - lookback
         ok = j >= 0
         out[ok] = values[j[ok]]
         return out
-    mapping = np.asarray(compiled.mapping, dtype=np.int64)
-    target = np.asarray(compiled.target, dtype=float)
+    mapping = compiled.mapping_arr
+    target = compiled.target_arr
     j = mapping - compiled.offset - lookback
     ok = (j >= 0) & (j >= compiled.warmup) & (j < len(target))
     out[ok] = target[j[ok]]
@@ -800,7 +856,7 @@ def _compile_group(group, df, params, multi_tf_data, cache, depth=0):
     conditions = group.get("conditions", [])
     n = len(df)
     if not conditions:
-        return _CompiledGroup([False] * n, [])
+        return _CompiledGroup(np.zeros(n, dtype=bool), [])
     logic = group.get("logic", "AND")
     arrays = []
     items = []
@@ -815,10 +871,10 @@ def _compile_group(group, df, params, multi_tf_data, cache, depth=0):
             if compiled is None:
                 return None
             items.append(("condition", compiled, None))
-        arrays.append(np.asarray(compiled.results, dtype=bool))
+        arrays.append(compiled.arr)
     stacked = np.vstack(arrays)
     final = stacked.all(axis=0) if logic == "AND" else stacked.any(axis=0)
-    return _CompiledGroup(final.tolist(), items)
+    return _CompiledGroup(final, items)
 
 
 def compiled_condition(condition, df, params, multi_tf_data, cache) -> _CompiledCondition | None:
@@ -990,7 +1046,7 @@ class RuleEvaluator:
         if _depth == 0 and cache is not None and cache.get(ARRAY_MODE_KEY):
             compiled = compiled_group(group, df, params, multi_tf_data, cache)
             if compiled is not None:
-                if not (0 <= bar_index < len(compiled.results)):
+                if not (0 <= bar_index < len(compiled.arr)):
                     return False, []
                 if compiled.results[bar_index]:
                     return True, compiled.met(bar_index)

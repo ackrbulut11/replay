@@ -570,7 +570,7 @@ class RuleEngine:
             compiled = compiled_group(tf_filter, df, effective_params, multi_tf_data, cache)
             if compiled is None:
                 return None
-            ok &= np.asarray(compiled.results, dtype=bool)
+            ok &= compiled.arr
 
         def group_array(group: dict | None) -> np.ndarray | None:
             if not group or not group.get("conditions"):
@@ -578,7 +578,7 @@ class RuleEngine:
             compiled = compiled_group(group, df, effective_params, multi_tf_data, cache)
             if compiled is None:
                 return None
-            return np.asarray(compiled.results, dtype=bool)
+            return compiled.arr
 
         entry = group_array(strategy.get("entry_rules", {}))
         exit_ = group_array(strategy.get("exit_rules", {}))

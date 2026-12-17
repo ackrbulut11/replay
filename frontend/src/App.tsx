@@ -178,6 +178,9 @@ function MainApp() {
   // yok, en eski muma taşındı). Hatadan farkı: veri VAR, sadece istenen yerde
   // değil — bu yüzden tam ekran hata katmanı değil, kapatılabilir bir şerit.
   const [notice, setNotice] = useState<string | null>(null);
+  // Hata değil BOŞ sonuç: seçilen aralıkta mum yok. Eskiden `error`'a
+  // yazılıp kırmızı "Veri Yüklenemedi" kutusunda gösteriliyordu.
+  const [emptyMessage, setEmptyMessage] = useState<string | null>(null);
   const [isStatsOpen, setIsStatsOpen] = useState(false);
   const [isBackgroundLoading, setIsBackgroundLoading] = useState(false);
   const bgControllerRef = useRef<AbortController | null>(null);
@@ -472,6 +475,7 @@ function MainApp() {
     setLoading(true);
     setError(null);
     setNotice(null);
+    setEmptyMessage(null);
     // Yeni yükleme başladı: ekrandaki veri (ne olursa olsun) artık önbelleğe
     // yazılmamalı — anahtar ancak yeni veri ekrana verilince tekrar dolar.
     chartCacheKeyRef.current = null;
@@ -505,7 +509,7 @@ function MainApp() {
         const hasDisplayFill = fineStartIdx > 0;
 
         if (candles.length === 0) {
-          setError('Bu zaman diliminde replay konumu için veri bulunamadı.');
+          setEmptyMessage('Bu zaman diliminde replay konumu için mum yok. Başka bir zaman dilimi ya da konum seçin.');
           applyChartData([]);
         } else if (fineFirst && fineFirst.time > target) {
           // Konum bu dilimde yok: en eski ulaşılabilir muma taşı ve durumu
@@ -631,7 +635,11 @@ function MainApp() {
       });
       console.log(`Fetched ${data.length} data points.`);
       if (data.length === 0) {
-        setError('Belirtilen tarih aralığında veri bulunamadı. Lütfen önce bu veriyi indirdiğinizden emin olun.');
+        setEmptyMessage(
+          userStart || endParam
+            ? 'Seçilen tarih aralığında bu sembol için mum yok. Aralığı genişletin ya da tarih filtresini kaldırın.'
+            : 'Sağlayıcı bu sembol ve zaman dilimi için veri döndürmedi. Sembolü ya da zaman dilimini kontrol edin.',
+        );
         applyChartData([]);
       } else {
         applyChartData(data);
@@ -922,6 +930,7 @@ function MainApp() {
                 setEnd={setEnd}
                 loading={loading}
                 error={error}
+                emptyMessage={emptyMessage}
                 notice={notice}
                 onDismissNotice={() => setNotice(null)}
                 onOpenSearchModal={() => setIsSearchModalOpen(true)}

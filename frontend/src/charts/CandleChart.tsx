@@ -177,6 +177,8 @@ interface CandleChartProps {
   setEnd: (v: string) => void;
   loading?: boolean;
   error?: string | null;
+  /** Yükleme başarılı ama aralıkta mum yok — hata değil, boş durum. */
+  emptyMessage?: string | null;
   /** Grafiği engellemeyen bilgilendirme şeridi (bkz. App.tsx `notice`). */
   notice?: string | null;
   onDismissNotice?: () => void;
@@ -228,6 +230,7 @@ export default function CandleChart({
   setEnd,
   loading = false,
   error = null,
+  emptyMessage = null,
   notice = null,
   onDismissNotice,
   onOpenSearchModal,
@@ -3535,10 +3538,21 @@ export default function CandleChart({
             <div className="p-3 bg-white/[0.03] border border-line rounded-full text-content-muted">
               <BarChart3 className="w-8 h-8 text-accent-400" />
             </div>
-            <h3 className="text-lg font-medium text-content-strong">Grafik Yüklenmeye Hazır</h3>
-            <p className="text-content-muted text-sm leading-relaxed">
-              Yukarıdaki kontrol panelinden sembol (örn: BTCUSDT, THYAO, AAPL) veya zaman dilimi seçin.
-            </p>
+            {emptyMessage ? (
+              <>
+                <h3 className="text-lg font-medium text-content-strong" data-testid="chart-empty">
+                  Bu aralıkta veri yok
+                </h3>
+                <p className="text-content-muted text-sm leading-relaxed">{emptyMessage}</p>
+              </>
+            ) : (
+              <>
+                <h3 className="text-lg font-medium text-content-strong">Grafik Yüklenmeye Hazır</h3>
+                <p className="text-content-muted text-sm leading-relaxed">
+                  Yukarıdaki kontrol panelinden sembol (örn: BTCUSDT, THYAO, AAPL) veya zaman dilimi seçin.
+                </p>
+              </>
+            )}
           </div>
         </div>
       )}

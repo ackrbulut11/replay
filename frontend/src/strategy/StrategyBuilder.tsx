@@ -159,10 +159,14 @@ export default function StrategyBuilder({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [showHistory]);
 
-  // Strateji değiştiğinde en başarılı testi önizlemeye yükle
+  // Strateji değiştiğinde en başarılı testi önizlemeye yükle — ama yalnızca
+  // panelde bu strateji için henüz bir sonuç/durum YOKSA. Bileşen her sekme
+  // dönüşünde yeniden kuruluyor; eskiden bu, kullanıcının az önce çalıştırdığı
+  // testi geçmişteki "en iyi" kayıtla değiştiriyordu (manuel kontrolde: dönüşte
+  // sonuç başka bir teste ait olabiliyor ve uyarı bandı kayboluyordu).
   useEffect(() => {
     setShowHistory(false);
-    if (bestLog) {
+    if (bestLog && strategyStore.getState().evalRun.status === 'idle') {
       selectHistoryItemRef.current(bestLog);
     }
     // Sadece strateji değişiminde çalışsın; yeni test sonucunu ezmemeli.

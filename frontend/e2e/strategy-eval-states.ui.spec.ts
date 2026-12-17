@@ -268,10 +268,22 @@ test('strateji listesi yüklenemezse "henüz strateji yok" değil hata gösteril
 });
 
 test('sekmeden çıkıp dönünce seçim, form ve sonuç korunur', async ({ page }) => {
-  await setup(page, (route) => route.fulfill({ json: evalResult() }));
+  // Geçmişte daha kârlı BAŞKA bir test var: dönüşte o, az önce çalıştırılan
+  // testin yerine geçmemeli (StrategyBuilder "en iyi kaydı yükle" davranışı).
+  const better = historyItem({ symbol: 'SOLUSDT', provider: 'binance', timeframe: '1d', limit_bars: 1000 }, '2026-12-01T10:00:00');
+  better.total_pnl_percent = 99;
+  await setup(
+    page,
+    (route) =>
+      route.fulfill({
+        json: evalResult({ warnings: [{ code: 'fewer_bars', message: 'İstenen 365 mumun yalnızca 200 tanesi bulundu.' }] }),
+      }),
+    { history: () => [better] },
+  );
   await page.getByLabel('Test aralığı').selectOption('365');
   await runButton(page).click();
   await expect(page.getByTestId('eval-result')).toBeVisible();
+  await expect(page.getByTestId('eval-warning-fewer_bars')).toBeVisible();
 
   const nav = page.getByRole('navigation', { name: 'Ana gezinme' });
   await nav.getByRole('button', { name: 'Grafik & Analiz' }).click();
@@ -280,6 +292,7 @@ test('sekmeden çıkıp dönünce seçim, form ve sonuç korunur', async ({ page
 
   await expect(page.getByTestId('eval-result')).toBeVisible();
   await expect(page.getByLabel('Test aralığı')).toHaveValue('365');
+  await expect(page.getByTestId('eval-warning-fewer_bars')).toBeVisible();
   await expect(page.getByTestId('eval-stale')).toHaveCount(0);
 });
 

@@ -17,7 +17,7 @@ export interface StateAction {
 }
 
 /** Hata kaynağının kullanıcıya gösterilen etiketi. */
-export const ERROR_SOURCE_LABEL: Record<ErrorSource, string> = {
+const ERROR_SOURCE_LABEL: Record<ErrorSource, string> = {
   data: 'Veri sağlayıcı',
   strategy: 'Strateji / parametre',
   server: 'Sunucu',

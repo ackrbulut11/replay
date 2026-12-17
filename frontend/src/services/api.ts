@@ -1,5 +1,6 @@
 import { getAccessToken, notifyUnauthorized, refreshAccessToken, getSessionGeneration, assertSessionGeneration } from '../auth/authSession';
 import { logEvent } from './eventLog';
+import type { ErrorSource } from '../types/async';
 
 const API_BASE_URL = '/api';
 
@@ -29,14 +30,33 @@ export class ApiError extends Error {
   readonly status: number;
   /** Sunucuya ulaşılamadığı için oluşmuş, yeniden denenebilir bir hata mı? */
   readonly transient: boolean;
+  /**
+   * Backend'in standart hata gövdesinden (`{detail, code, message, source,
+   * retryable}`, bkz. backend app/core/errors.py) gelen alanlar. Eski uçlar
+   * yalnızca `detail` döndürür; o zaman boştur ve `toAppError` durum
+   * kodundan tahmin eder.
+   */
+  readonly code?: string;
+  readonly source?: ErrorSource;
+  readonly retryable?: boolean;
 
-  constructor(message: string, status: number, transient = false) {
+  constructor(
+    message: string,
+    status: number,
+    transient = false,
+    meta: { code?: string; source?: ErrorSource; retryable?: boolean } = {},
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.transient = transient;
+    this.code = meta.code;
+    this.source = meta.source;
+    this.retryable = meta.retryable;
   }
 }
+
+const ERROR_SOURCES: readonly ErrorSource[] = ['data', 'strategy', 'server', 'network'];
 
 /**
  * Geçici (yeniden denenebilir) hata mı?
@@ -63,29 +83,47 @@ const UNREACHABLE_MESSAGE =
  * zaman bir gövde taşır, boş gövde isteği hiç iletemeyen ara katmandan gelir
  * (Vercel router'ı 502, Vite dev proxy'si 500 döndürür).
  */
-function describeError(raw: string, status: number): { message: string; transient: boolean } {
+interface DescribedError {
+  message: string;
+  transient: boolean;
+  meta: { code?: string; source?: ErrorSource; retryable?: boolean };
+}
+
+export function describeError(raw: string, status: number): DescribedError {
   const body = raw.trim();
   const unreachable =
     status === 502 || status === 503 || status === 504 || (status >= 500 && !body);
 
   let detail = '';
+  const meta: DescribedError['meta'] = {};
   try {
-    const parsed = JSON.parse(body)?.detail;
+    const json = JSON.parse(body) as Record<string, unknown> | null;
+    const parsed = json?.detail;
     if (typeof parsed === 'string') detail = parsed.trim();
     else if (parsed) detail = JSON.stringify(parsed);
+    if (typeof json?.message === 'string' && json.message.trim()) detail = json.message.trim();
+    if (typeof json?.code === 'string') meta.code = json.code;
+    if (typeof json?.source === 'string' && (ERROR_SOURCES as readonly string[]).includes(json.source)) {
+      meta.source = json.source as ErrorSource;
+    }
+    if (typeof json?.retryable === 'boolean') meta.retryable = json.retryable;
   } catch {
     // JSON değil: aşağıdaki sabit mesajlara düşülür.
   }
 
-  if (unreachable) return { message: detail || UNREACHABLE_MESSAGE, transient: true };
-  if (detail) return { message: detail, transient: false };
+  // Sunucu açıkça "yeniden denenemez" dediyse (ör. 502 ile dönen kalıcı bir
+  // sağlayıcı hatası) bu, durum kodundan yapılan tahminden önce gelir.
+  if (unreachable) {
+    return { message: detail || UNREACHABLE_MESSAGE, transient: meta.retryable ?? true, meta };
+  }
+  if (detail) return { message: detail, transient: false, meta };
 
   // HTML/uzun gövdeyi arayüze basma; yalnızca kısa ve etiketsiz metne güven.
   if (body && body.length <= 200 && !body.includes('<')) {
-    return { message: body, transient: false };
+    return { message: body, transient: false, meta };
   }
 
-  return { message: `API hatası: ${status}`, transient: false };
+  return { message: `API hatası: ${status}`, transient: false, meta };
 }
 
 /**
@@ -146,15 +184,15 @@ export async function apiRequest<T>(url: string, options: RequestInit = {}): Pro
     // çağırmak burada patlar ve gerçek hata mesajı kaybolur.
     const raw = await response.text().catch(() => '');
     assertSessionGeneration(generation);
-    const { message: errorMessage, transient } = describeError(raw, response.status);
+    const { message: errorMessage, transient, meta } = describeError(raw, response.status);
 
     void logEvent('api_error', {
       level: response.status >= 500 ? 'error' : 'warning',
       message: errorMessage,
-      context: { status: response.status, url, transient },
+      context: { status: response.status, url, transient, code: meta.code },
     });
 
-    throw new ApiError(errorMessage, response.status, transient);
+    throw new ApiError(errorMessage, response.status, transient, meta);
   }
 
   // 204 gibi gövdesiz yanıtlarda json() patlar.

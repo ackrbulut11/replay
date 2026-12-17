@@ -95,13 +95,16 @@ TradingResearchPlatform/
 │   │   ├── hooks/
 │   │   │   ├── useDraggablePanel.ts   # yüzen panelleri sürüklenebilir yapar
 │   │   │   ├── usePanelResize.ts      # sağ yan panelin genişlik tutamacı
-│   │   │   └── useVisibleInterval.ts  # yalnızca sekme görünürken periyodik iş
+│   │   │   ├── useVisibleInterval.ts  # yalnızca sekme görünürken periyodik iş
+│   │   │   └── useDelayedFlag.ts      # yükleme göstergesini gecikmeli göster, en az bir süre tut
 │   │   │
 │   │   ├── types/
+│   │   │   └── async.ts              # Ortak UI durum modeli: AsyncState, BacktestRun, assertNever
 │   │   │
 │   │   └── utils/
 │   │       ├── candleCache.ts        # Tarayıcı mum önbelleği: saf mantık (anahtar, kuyruk birleştirme, LRU)
 │   │       ├── candleCacheIdb.ts     # Önbelleğin IndexedDB deposu + uygulama genelindeki tek örnek
+│   │       ├── delayedFlag.ts        # Spinner titreme önleme mantığı (React'ten bağımsız, test edilebilir)
 │   │       └── favoritePrefetch.ts   # Favorilerin hızlı penceresini boşta önbelleğe çeker
 │   │
 │   └── e2e/                          # Playwright test senaryoları

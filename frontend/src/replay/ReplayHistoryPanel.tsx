@@ -32,6 +32,7 @@ import { useDraggablePanel } from '../hooks/useDraggablePanel';
 import { logError, logEvent } from '../services/eventLog';
 import type { JournalTrade, PerformanceReport } from '../types/journal';
 import { errorMessage } from '../utils/errors';
+import { formatNumber as fmtNumber, formatPercent as fmtPercent } from '../utils/format';
 
 interface ReplayHistoryPanelProps {
   symbol: string;
@@ -57,9 +58,7 @@ function formatDate(iso?: string | null): string {
 }
 
 function formatPercent(value?: number | null): string {
-  if (value === undefined || value === null) return '—';
-  const sign = value > 0 ? '+' : '';
-  return `${sign}${value.toFixed(2)}%`;
+  return fmtPercent(value, { signed: true });
 }
 
 
@@ -275,11 +274,11 @@ export default function ReplayHistoryPanel({ symbol }: ReplayHistoryPanelProps) 
               />
               <SummaryCell
                 label="Başarı"
-                value={report.win_rate === null ? '—' : `${report.win_rate.toFixed(0)}%`}
+                value={fmtPercent(report.win_rate, { digits: 0 })}
               />
               <SummaryCell
                 label="Max Düşüş"
-                value={report.max_drawdown_pct === null ? '—' : `${report.max_drawdown_pct.toFixed(1)}%`}
+                value={fmtPercent(report.max_drawdown_pct, { digits: 1 })}
                 tone="bad"
               />
               <SummaryCell
@@ -288,11 +287,11 @@ export default function ReplayHistoryPanel({ symbol }: ReplayHistoryPanelProps) 
               />
               <SummaryCell
                 label="Profit F."
-                value={report.profit_factor === null ? '—' : report.profit_factor.toFixed(2)}
+                value={fmtNumber(report.profit_factor)}
               />
               <SummaryCell
                 label="Beklenti"
-                value={report.expectancy === null ? '—' : report.expectancy.toFixed(1)}
+                value={fmtNumber(report.expectancy, 1)}
                 tone={(report.expectancy ?? 0) >= 0 ? 'good' : 'bad'}
               />
             </div>

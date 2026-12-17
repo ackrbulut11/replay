@@ -39,10 +39,10 @@ function formatPrice(price?: number | null, provider?: string): string {
   if (price === undefined || price === null) return '—';
   if (provider === 'binance' || provider === 'forex' || provider === 'fx') {
     return price >= 10 && provider === 'binance'
-      ? price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+      ? price.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
       : price.toFixed(4);
   }
-  return price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return price.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 interface RowProps {

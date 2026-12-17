@@ -867,10 +867,10 @@ function MainApp() {
     const changePercent = ((lastPrice - firstPrice) / firstPrice) * 100;
 
     return {
-      highest: highest.toLocaleString(undefined, { maximumFractionDigits: 2 }),
-      lowest: lowest.toLocaleString(undefined, { maximumFractionDigits: 2 }),
+      highest: highest.toLocaleString('tr-TR', { maximumFractionDigits: 2 }),
+      lowest: lowest.toLocaleString('tr-TR', { maximumFractionDigits: 2 }),
       change: changePercent.toFixed(2),
-      avgVolume: (totalVolume / statsEnd).toLocaleString(undefined, { maximumFractionDigits: 2 }),
+      avgVolume: (totalVolume / statsEnd).toLocaleString('tr-TR', { maximumFractionDigits: 2 }),
       count: statsEnd,
     };
   }, [chartData, statsEnd]);

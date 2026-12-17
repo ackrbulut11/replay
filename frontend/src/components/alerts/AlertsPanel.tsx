@@ -56,7 +56,7 @@ function AlertsPanel({
 
   const formatThreshold = (val: number, targetType: string) => {
     if (targetType === 'price') {
-      return val.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      return val.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
     if (targetType === 'EMA_CROSS') {
       return 'Kesişim';
@@ -301,7 +301,7 @@ function AlertCard({ alert, currentSymbol, formatTarget, formatThreshold, onSele
       {alert.status === 'TRIGGERED' && alert.triggered_at && (
         <div className="flex items-center gap-1 mt-1.5 text-2xs text-warn-400 font-mono">
           <Clock className="w-3 h-3" />
-          <span>Tetiklendi: {new Date(alert.triggered_at).toLocaleTimeString()}</span>
+          <span>Tetiklendi: {new Date(alert.triggered_at).toLocaleString('tr-TR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
         </div>
       )}
     </div>

@@ -436,7 +436,7 @@ export default function CandleChart({
   // (ör. "78900.0000") etiketleri gereksiz uzatıyor ve mumları örtüyordu.
   const formatPriceLabel = useCallback((val?: number | null) => {
     if (val === undefined || val === null) return '—';
-    return val.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return val.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }, []);
 
 

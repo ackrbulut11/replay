@@ -17,22 +17,26 @@ import { strategyStore, useStrategyStore } from '../store/strategyStore';
 import type { JournalTrade, SessionComparison } from '../types/journal';
 import type { Strategy } from '../types/strategy';
 import { errorMessage } from '../utils/errors';
+import { formatNumber, formatPercent, isFiniteNumber } from '../utils/format';
 
 interface SessionComparisonPanelProps {
   /** Oturum listesi bunlardan türetilir; günlükte zaten yüklü. */
   trades: JournalTrade[];
 }
 
-/** Tanımsız metrikleri "—" olarak gösterir (0 yazmak "kötü" gibi okunurdu). */
+/**
+ * Tanımsız metrikleri "—" olarak gösterir (0 yazmak "kötü" gibi okunurdu).
+ * `suffix === '%'`: değer yüzde puanıdır; Türkçe yazımla "%12,50".
+ */
 function metric(value: number | null | undefined, suffix = '', digits = 2): string {
-  if (value === null || value === undefined || Number.isNaN(value)) return '—';
-  return `${value.toFixed(digits)}${suffix}`;
+  return suffix === '%' ? formatPercent(value, { digits }) : formatNumber(value, digits);
 }
 
 /** Farkı işaretiyle birlikte yazar; pozitif = strateji önde. */
 function delta(value: number | null | undefined, suffix = ''): string {
-  if (value === null || value === undefined || Number.isNaN(value)) return '—';
-  return `${value >= 0 ? '+' : ''}${value.toFixed(2)}${suffix}`;
+  if (suffix === '%') return formatPercent(value, { signed: true });
+  if (!isFiniteNumber(value)) return '—';
+  return `${value > 0 ? '+' : ''}${formatNumber(value)}`;
 }
 
 const VERDICT_TEXT: Record<SessionComparison['verdict'], string> = {
@@ -261,7 +265,7 @@ export default function SessionComparisonPanel({ trades }: SessionComparisonPane
               Aynı dönemde al-tut getirisi:{' '}
               <span className="font-mono text-content-muted">
                 {result.strategy.buy_and_hold.return_pct >= 0 ? '+' : ''}
-                {result.strategy.buy_and_hold.return_pct.toFixed(2)}%
+                {formatPercent(result.strategy.buy_and_hold.return_pct, { signed: true })}
               </span>
             </p>
           )}

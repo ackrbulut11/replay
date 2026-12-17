@@ -48,10 +48,12 @@ NOW = pd.Timestamp("2100-01-01").to_pydatetime()
 
 
 def _load(symbol: str, tf: str) -> pd.DataFrame:
-    path = os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), "..", "backend",
-        "storage", "market_data", "binance", f"{symbol}_{tf}.parquet",
+    # BENCH_DATA_DIR: başka bir checkout'u (örn. eski commit'in worktree'si)
+    # aynı veriyle ölçmek için; parquet önbelleği git'te değil.
+    base = os.environ.get("BENCH_DATA_DIR") or os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "..", "backend", "storage", "market_data",
     )
+    path = os.path.join(base, "binance", f"{symbol}_{tf}.parquet")
     return pd.read_parquet(path)
 
 

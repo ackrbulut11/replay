@@ -134,7 +134,12 @@ export function describeError(raw: string, status: number): DescribedError {
 async function fetchOrThrow(url: string, init: RequestInit): Promise<Response> {
   try {
     return await fetch(url, init);
-  } catch {
+  } catch (err) {
+    // İptal bir ağ hatası DEĞİLDİR: olduğu gibi iletilir ki çağıran
+    // `isAbortError` ile ayırt edebilsin. Eskiden bu da "Sunucuya
+    // ulaşılamadı"ya çevriliyordu; sembol değiştirirken iptal edilen eski
+    // grafik isteği, yenisi yüklenirken ekrana bağlantı hatası basabiliyordu.
+    if (init.signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) throw err;
     throw new ApiError(UNREACHABLE_MESSAGE, 0, true);
   }
 }

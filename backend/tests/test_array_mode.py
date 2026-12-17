@@ -266,6 +266,37 @@ class TestArrayModeEquivalence(unittest.TestCase):
                 self.assertEqual(fast, slow)
 
 
+class TestBarSkipEquivalence(unittest.TestCase):
+    """`evaluate_range`'in "sinyal çıkamaz" bayraklarıyla kural değerlendirmesini
+    atlaması (`RuleEngine._fire_flags`) bar bar yolla birebir aynı olmalı.
+
+    Referans dizi modu kapalı yoldur: orada bayrak yoktur, her bar işlenir.
+    Bütün şablonlar TP/SL, short, gecikme ve high/low'da NaN içeren barlarla
+    denenir — durum makinesinin her dalı bayraklarla birlikte çalışmalı.
+    """
+
+    def test_templates_with_random_execution_settings(self):
+        from app.rules.templates import STRATEGY_TEMPLATES
+        from tests.test_backtest_golden import synthetic_ohlcv
+
+        rng = random.Random(21)
+        df = synthetic_ohlcv(1500, 5)
+        nan_rows = rng.sample(range(300, 1500), 15)
+        df.loc[nan_rows[:8], "low"] = np.nan
+        df.loc[nan_rows[8:], "high"] = np.nan
+        for template in STRATEGY_TEMPLATES:
+            for trial in range(3):
+                strategy = copy.deepcopy(template["strategy"])
+                strategy["stop_loss_pct"] = rng.choice([None, 0, 0.5, 2, 5])
+                strategy["take_profit_pct"] = rng.choice([None, 0, 1, 3, 8])
+                strategy["allow_short"] = rng.choice([False, True])
+                strategy["bar_delay"] = rng.choice([0, 1, 2])
+                with self.subTest(template=template["key"], trial=trial):
+                    fast = run(RuleEngine.evaluate_range, copy.deepcopy(strategy), df)
+                    slow = reference(RuleEngine.evaluate_range, copy.deepcopy(strategy), df)
+                    self.assertEqual(fast, slow)
+
+
 class TestMultiTimeframeIndexMap(unittest.TestCase):
     def _assert_same(self, df, target, timeframe):
         expected = [_get_multi_tf_bar_index(df, i, target, None, timeframe) for i in range(len(df))]

@@ -4,6 +4,9 @@ import type { ErrorSource } from '../types/async';
 
 const API_BASE_URL = '/api';
 
+/** Hata/olay kayıt ucu (services/eventLog.ts) — kendi hatası kaydedilmez. */
+const EVENT_LOG_URL = '/api/analytics/events';
+
 export const fetchWithAuth = async (url: string, options: RequestInit = {}, token: string | null): Promise<Response> => {
   const headers = new Headers(options.headers || {});
 
@@ -191,11 +194,20 @@ export async function apiRequest<T>(url: string, options: RequestInit = {}): Pro
     assertSessionGeneration(generation);
     const { message: errorMessage, transient, meta } = describeError(raw, response.status);
 
-    void logEvent('api_error', {
-      level: response.status >= 500 ? 'error' : 'warning',
-      message: errorMessage,
-      context: { status: response.status, url, transient, code: meta.code },
-    });
+    // Hata kaydının KENDİ hatası yeniden kaydedilmez: logEvent de bu
+    // fonksiyonu kullanıyor. Sunucuya ulaşılamadığında kayıt isteği de
+    // başarısız oluyor ve her başarısızlık yeni bir kayıt isteği doğuruyordu —
+    // sonsuz döngü (backend kapalıyken bir dakikada 5.500+ istek; canlıda
+    // Render her uyuduğunda Vercel'e ve Render'a istek yağmuru).
+    // Ulaşılamama (transient) hataları da kaydedilmez: o anda kayıt ucuna da
+    // ulaşılamıyor, istek yalnızca bağlantı havuzunu doldurur.
+    if (!url.includes(EVENT_LOG_URL) && !transient) {
+      void logEvent('api_error', {
+        level: response.status >= 500 ? 'error' : 'warning',
+        message: errorMessage,
+        context: { status: response.status, url, transient, code: meta.code },
+      });
+    }
 
     throw new ApiError(errorMessage, response.status, transient, meta);
   }

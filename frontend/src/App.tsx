@@ -1,7 +1,5 @@
-import { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
-import ProtectedRoute from './components/ProtectedRoute';
-import PublicOnlyRoute from './components/PublicOnlyRoute';
+import { lazy, useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import DashboardLayout from './layouts/DashboardLayout';
 import { IndicatorsState } from './charts/IndicatorToolbar';
 import { BarChart3, ChevronUp, ChevronDown, Bell } from 'lucide-react';
@@ -35,12 +33,6 @@ const CandleChart = lazy(() => import('./charts/CandleChart'));
 const StrategyPage = lazy(() => import('./pages/StrategyPage'));
 const AdminPage = lazy(() => import('./pages/AdminPage'));
 const JournalPage = lazy(() => import('./pages/JournalPage'));
-const LoginPage = lazy(() =>
-  import('./pages/LoginPage').then((module) => ({ default: module.LoginPage }))
-);
-const LandingPage = lazy(() =>
-  import('./pages/LandingPage').then((module) => ({ default: module.LandingPage }))
-);
 
 
 interface CandleData {
@@ -1156,44 +1148,5 @@ function MainApp() {
   );
 }
 
-export function App() {
-  return (
-    <Suspense
-      fallback={
-        <div className="flex min-h-screen items-center justify-center bg-canvas text-sm text-content-muted" role="status">
-          REPLAY yükleniyor…
-        </div>
-      }
-    >
-      <Routes>
-        <Route
-          path="/"
-          element={
-            <PublicOnlyRoute>
-              <LandingPage />
-            </PublicOnlyRoute>
-          }
-        />
-        <Route
-          path="/login"
-          element={
-            <PublicOnlyRoute>
-              <LoginPage />
-            </PublicOnlyRoute>
-          }
-        />
-        <Route
-          path="/app/*"
-          element={
-            <ProtectedRoute>
-              <MainApp />
-            </ProtectedRoute>
-          }
-        />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </Suspense>
-  );
-}
-
-export default App;
+// Rotalar `Root.tsx`'te; bu modül (uygulama kabuğu) oradan tembel yüklenir.
+export default MainApp;

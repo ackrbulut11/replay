@@ -18,7 +18,8 @@ TradingResearchPlatform/
 │   ├── src/
 │   │   │
 │   │   ├── main.tsx
-│   │   ├── App.tsx
+│   │   ├── Root.tsx                   # Üst seviye rotalar; kabuğu (App.tsx) tembel yükler
+│   │   ├── App.tsx                    # /app/* uygulama kabuğu (ayrı parça)
 │   │   │
 │   │   ├── assets/
 │   │   │   ├── logo.jpg              # Official REPLAY platform brand logo

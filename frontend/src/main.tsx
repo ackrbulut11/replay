@@ -6,7 +6,7 @@ import { AuthProvider } from './context/AuthContext'
 import ErrorBoundary from './components/ErrorBoundary'
 import { initSentry } from './utils/sentry'
 import { logError } from './services/eventLog'
-import App from './App.tsx'
+import Root from './Root'
 import './index.css'
 
 initSentry();
@@ -27,7 +27,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
       <GoogleOAuthProvider clientId={GOOGLE_CLIENT_ID}>
         <BrowserRouter>
           <AuthProvider>
-            <App />
+            <Root />
           </AuthProvider>
         </BrowserRouter>
       </GoogleOAuthProvider>

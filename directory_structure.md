@@ -29,6 +29,7 @@ TradingResearchPlatform/
 │   │   │
 │   │   ├── components/               # Ortak UI parçaları
 │   │   │   ├── ui/                   # Modular UI components
+│   │   │   │   └── StateViews.tsx    # Ortak boş / hata / uyarı / gecikmeli yükleniyor görünümleri
 │   │   │   ├── watchlist/
 │   │   │   │   ├── WatchlistPanel.tsx
 │   │   │   │   ├── WatchlistContextMenu.tsx   # Sembol sağ tık menüsü

@@ -94,3 +94,6 @@ frontend/.playwright/
 .agents/
 .codex/
 AGENTS.md
+
+# graphify bilgi grafiği çıktısı ve önbelleği (yerelde yeniden üretilir)
+graphify-out/

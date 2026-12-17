@@ -19,7 +19,7 @@ import StrategyBuilder from '../strategy/StrategyBuilder';
 import BatchScannerTab from '../strategy/BatchScannerTab';
 import EvaluationResultView, { EvaluationRunningView } from '../strategy/EvaluationResultView';
 import ErrorBoundary from '../components/ErrorBoundary';
-import { EmptyState, ErrorState, WarningBanner } from '../components/ui/StateViews';
+import { DelayedSpinner, EmptyState, ErrorState, WarningBanner } from '../components/ui/StateViews';
 import { useStrategyStore, strategyStore, evaluationRequestKey, readEvalSession } from '../store/strategyStore';
 import { replayStore } from '../store/replayStore';
 import type {
@@ -71,6 +71,11 @@ export default function StrategyPage({
   const [evalEnd, setEvalEnd] = useState('');
   const [evalLimitBars, setEvalLimitBars] = useState<number>(1000);
   const [evalAllowShort, setEvalAllowShort] = useState<boolean>(false);
+  /**
+   * Sayfa yenilendikten sonra son test geçmişten geri yükleniyor. Bu birkaç
+   * saniye sürebiliyor; o arada "henüz test etmediniz" demek yanlış olurdu.
+   */
+  const [restoringEval, setRestoringEval] = useState(false);
   const [evalPanelHeight, setEvalPanelHeight] = useState<number>(340);
 
   const isDraggingRef = useRef(false);
@@ -150,7 +155,8 @@ export default function StrategyPage({
       strategyStore.setActiveStrategy(saved);
       setMode('edit');
       applyRequestToForm(session.request);
-      void strategyStore.restoreEvalSession(session);
+      setRestoringEval(true);
+      void strategyStore.restoreEvalSession(session).finally(() => setRestoringEval(false));
     });
     strategyStore.fetchIndicators();
   }, []);
@@ -368,6 +374,9 @@ export default function StrategyPage({
 
     switch (evalRun.status) {
       case 'idle':
+        if (restoringEval) {
+          return <DelayedSpinner active testId="eval-restoring" label="Son test yükleniyor…" />;
+        }
         // İlk kullanım: bu strateji bu oturumda hiç test edilmedi.
         return (
           <EmptyState

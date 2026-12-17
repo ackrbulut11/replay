@@ -28,6 +28,7 @@ from app.engines.execution import (
 from app.indicators.registry import IndicatorRegistry
 from app.rules.evaluator import (
     RuleEvaluator,
+    compiled_group,
     enable_array_mode,
     iter_conditions,
     iter_operands,
@@ -373,6 +374,13 @@ class RuleEngine:
         opens = RuleEngine._float_column(df, open_col)
         timestamps = RuleEngine._bar_timestamps(df)
 
+        # Dizi modunda her durum için "bu barda sinyal çıkabilir mi" bayrakları
+        # önceden bilinir; çıkamayacak barlarda `evaluate_bar_with_state` hiç
+        # çağrılmaz (süre bar başına Python çağrısı maliyetindeydi).
+        fire_flags = RuleEngine._fire_flags(
+            strategy, df, effective_params, multi_tf_data, indicator_cache, allow_short
+        )
+
         for i in range(start_index, end_index + 1):
             close_price = closes[i] if closes is not None else 0.0
             high_price = highs[i] if highs is not None else close_price
@@ -487,6 +495,9 @@ class RuleEngine:
             if pending_signal is not None:
                 continue
 
+            if fire_flags is not None and not fire_flags[position_state][i]:
+                continue
+
             signal, conditions_met = RuleEngine.evaluate_bar_with_state(
                 strategy=strategy,
                 df=df,
@@ -533,6 +544,52 @@ class RuleEngine:
             signals[-1]["position_open"] = position_state.upper()
 
         return signals
+
+    @staticmethod
+    def _fire_flags(
+        strategy: dict,
+        df: pd.DataFrame,
+        effective_params: dict,
+        multi_tf_data: dict[str, pd.DataFrame] | None,
+        cache: dict,
+        allow_short: bool,
+    ) -> dict[str, list[bool]] | None:
+        """Pozisyon durumu başına, bar bazında "sinyal çıkabilir" bayrakları.
+
+        `evaluate_bar_with_state`'in kararını derlenmiş grup dizilerinden
+        yeniden kurar: filtrelerin hepsi geçmeli ve durumun baktığı grup
+        doğru olmalı. Bayrak False ise o fonksiyon kesinlikle NEUTRAL döner,
+        yani çağrı atlanabilir; sonuç birebir aynıdır.
+
+        Herhangi bir grup derlenemiyorsa (örn. `pnl` operandı) None döner ve
+        her bar eski yoldan değerlendirilir.
+        """
+        n = len(df)
+        ok = np.ones(n, dtype=bool)
+        for tf_filter in strategy.get("timeframe_filters", []):
+            compiled = compiled_group(tf_filter, df, effective_params, multi_tf_data, cache)
+            if compiled is None:
+                return None
+            ok &= np.asarray(compiled.results, dtype=bool)
+
+        def group_array(group: dict | None) -> np.ndarray | None:
+            if not group or not group.get("conditions"):
+                return np.zeros(n, dtype=bool)
+            compiled = compiled_group(group, df, effective_params, multi_tf_data, cache)
+            if compiled is None:
+                return None
+            return np.asarray(compiled.results, dtype=bool)
+
+        entry = group_array(strategy.get("entry_rules", {}))
+        exit_ = group_array(strategy.get("exit_rules", {}))
+        if entry is None or exit_ is None:
+            return None
+
+        return {
+            "none": (ok & (entry | exit_ if allow_short else entry)).tolist(),
+            "long": (ok & exit_).tolist(),
+            "short": (ok & entry).tolist(),
+        }
 
     @staticmethod
     def _float_column(df: pd.DataFrame, column) -> list[float] | None:

@@ -250,12 +250,24 @@ function ConditionRow({
   index,
   isSellGroup = false,
 }: ConditionRowProps) {
-  // Solda indikatör seçildiğinde sağ tarafı o indikatörün mantığına göre otomatik ayarla
+  // Solda YENİ bir indikatör seçildiğinde sağ tarafı o indikatörün mantığına
+  // göre otomatik ayarla.
+  //
+  // Yalnızca indikatörün kendisi (ya da işlenen türü) değiştiğinde: eskiden
+  // periyot/offset/zaman dilimi düzenlemesi de buraya düşüyordu ve "EMA(5) >
+  // EMA(20)" kuralında periyodu 6 yapmak kuralı sessizce "EMA(6) yukarı keser
+  // EMA(50)"ye çeviriyordu (manuel kontrolde kaydedilmiş bir stratejide
+  // yakalandı).
   const handleLeftChange = (left: Operand) => {
     let newRight = condition.right;
     let newOperator = condition.operator;
 
-    if (left.type === 'indicator') {
+    const prev = condition.left;
+    const indicatorChanged =
+      left.type === 'indicator' &&
+      (prev.type !== 'indicator' || prev.name.toUpperCase() !== left.name.toUpperCase());
+
+    if (left.type === 'indicator' && indicatorChanged) {
       const name = left.name.toUpperCase();
       if (name === 'MACD') {
         newRight = { type: 'value', value: 0 };

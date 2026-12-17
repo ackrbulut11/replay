@@ -381,7 +381,15 @@ class RuleEngine:
             strategy, df, effective_params, multi_tf_data, indicator_cache, allow_short
         )
 
+        # Pozisyonsuz ve bekleyen emirsiz durumda, bir sonraki "sinyal
+        # çıkabilir" barına kadar hiçbir şey olmaz (TP/SL yok, emir yok, kural
+        # yanlış): o barlar tek karşılaştırmayla geçilir.
+        next_none_fire = fire_flags["next_none"] if fire_flags is not None else None
+        skip_until = start_index
+
         for i in range(start_index, end_index + 1):
+            if i < skip_until:
+                continue
             close_price = closes[i] if closes is not None else 0.0
             high_price = highs[i] if highs is not None else close_price
             low_price = lows[i] if lows is not None else close_price
@@ -496,6 +504,10 @@ class RuleEngine:
                 continue
 
             if fire_flags is not None and not fire_flags[position_state][i]:
+                if position_state == "none":
+                    # Bekleyen emir yok (yukarıda döndük) ve pozisyon yok:
+                    # durum bir sonraki tetiklenebilir bara kadar değişemez.
+                    skip_until = next_none_fire[i]
                 continue
 
             signal, conditions_met = RuleEngine.evaluate_bar_with_state(
@@ -585,10 +597,16 @@ class RuleEngine:
         if entry is None or exit_ is None:
             return None
 
+        none = ok & (entry | exit_ if allow_short else entry)
+        # next_none[i]: i'den itibaren `none` bayrağının ilk doğru olduğu bar
+        # (yoksa n) — sondan geriye kümülatif minimum.
+        candidates = np.where(none, np.arange(n), n)
+        next_none = np.minimum.accumulate(candidates[::-1])[::-1] if n else candidates
         return {
-            "none": (ok & (entry | exit_ if allow_short else entry)).tolist(),
+            "none": none.tolist(),
             "long": (ok & exit_).tolist(),
             "short": (ok & entry).tolist(),
+            "next_none": next_none.tolist(),
         }
 
     @staticmethod
@@ -600,7 +618,13 @@ class RuleEngine:
         """
         if column is None:
             return None
-        return [float(v) for v in df[column].tolist()]
+        series = df[column]
+        dtype = series.dtype
+        if isinstance(dtype, np.dtype) and dtype.kind in "fiub":
+            # Saf numpy sayı tipi: float64'e çevirmek `float(v)` ile aynı
+            # IEEE yuvarlamasını yapar; Python döngüsü gereksiz.
+            return series.to_numpy(dtype=float).tolist()
+        return [float(v) for v in series.tolist()]
 
     @staticmethod
     def _bar_timestamps(df: pd.DataFrame) -> list[int] | None:

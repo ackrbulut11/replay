@@ -84,6 +84,68 @@ function strategyStamp(id: string): string | undefined {
   return s?.updated_at;
 }
 
+// ─── Sayfa yenilemeye dayanıklılık ──────────────────────────────────────────
+//
+// Son testin isteği sekme oturumunda (sessionStorage) tutulur. Sayfa
+// yenilenince ya da Strateji sekmesine geri dönülünce form bu istekle
+// doldurulur ve sonuç sunucudaki test geçmişinden geri yüklenir — sunucu her
+// tekli testi zaten kaydediyor (strategy_evaluations). sessionStorage: yeni
+// sekme temiz başlar, aynı sekmede yenileme durumu korur.
+
+const EVAL_SESSION_KEY = 'replay_eval_session';
+
+export interface EvalSession {
+  strategyId: string;
+  request: EvaluateRequest;
+  status: 'running' | 'settled';
+  /**
+   * Test başlarken aynı strateji/sembol/zaman dilimi için geçmişteki kaydın
+   * zamanı. Yenilemeden sonra kayıt zamanı bundan farklıysa yarıda kalan
+   * test sunucuda tamamlanmış demektir (saat karşılaştırması yok: istemci
+   * ile sunucu saati farklı olabilir).
+   */
+  previousExecutedAt: string | null;
+}
+
+function hasSessionStorage(): boolean {
+  try {
+    return typeof sessionStorage !== 'undefined';
+  } catch {
+    return false;
+  }
+}
+
+function writeEvalSession(session: EvalSession | null): void {
+  if (!hasSessionStorage()) return;
+  try {
+    if (session) sessionStorage.setItem(EVAL_SESSION_KEY, JSON.stringify(session));
+    else sessionStorage.removeItem(EVAL_SESSION_KEY);
+  } catch {
+    // Kota/gizli mod: kalıcılık yalnızca bir kolaylık.
+  }
+}
+
+export function readEvalSession(): EvalSession | null {
+  if (!hasSessionStorage()) return null;
+  try {
+    const raw = sessionStorage.getItem(EVAL_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as EvalSession;
+    return parsed && typeof parsed.strategyId === 'string' && parsed.request ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function sameCombo(item: SingleEvaluationLogItem, strategyId: string, req: EvaluateRequest): boolean {
+  return (
+    item.strategy_id === strategyId &&
+    item.provider === req.provider &&
+    item.symbol.toUpperCase() === req.symbol.toUpperCase() &&
+    item.timeframe === req.timeframe
+  );
+}
+
 /** Bir sonucun hangi duruma düştüğü: işlem yoksa ve açık pozisyon da yoksa "boş". */
 function settleRun(result: EvaluateResponse, requestKey: string): BacktestRun {
   const trades = result.total_trades ?? 0;
@@ -305,6 +367,12 @@ export const strategyStore = {
   // ─── Aktif Strateji ───────────────────────────────────────────────────
 
   setActiveStrategy: (strategy: Strategy | null) => {
+    // Seçim kaldırıldı ama test sürüyor (ör. "Grafikte göster" testi başlatıp
+    // grafiğe geçti): test sürsün, sonucu grafikteki okları çizer.
+    if (strategy === null && currentState.evalRun.status === 'running') {
+      setState({ activeStrategy: null });
+      return;
+    }
     // Aynı strateji yeniden seçildi (ör. kaydedildikten sonra): sonuç
     // silinmez. Kurallar değiştiyse `updated_at` da değiştiği için istek
     // anahtarı tutmaz ve sonuç "güncel değil" olarak gösterilir.
@@ -329,6 +397,13 @@ export const strategyStore = {
     const requestKey = evaluationRequestKey(id, strategyStamp(id), params);
 
     setRun({ status: 'running', startedAt: Date.now(), requestKey });
+    writeEvalSession({
+      strategyId: id,
+      request: params,
+      status: 'running',
+      previousExecutedAt:
+        currentState.singleEvalHistory.find((h) => sameCombo(h, id, params))?.executed_at ?? null,
+    });
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
@@ -344,6 +419,7 @@ export const strategyStore = {
       result.timeframe = params.timeframe;
 
       setRun(settleRun(result, requestKey));
+      writeEvalSession({ strategyId: id, request: params, status: 'settled', previousExecutedAt: null });
 
       // Sunucu değerlendirmeyi kendisi geçmişe yazıyor (aynı strateji/parite/
       // timeframe için eski kaydın üzerine); güncel listeyi oradan tazele.
@@ -353,6 +429,9 @@ export const strategyStore = {
     } catch (err: unknown) {
       if (err instanceof SessionChangedError) return null;
       if (seq !== evaluateSeq) return null;
+      if (!isAbortError(err) || timedOut) {
+        writeEvalSession({ strategyId: id, request: params, status: 'settled', previousExecutedAt: null });
+      }
       if (timedOut) {
         setRun({
           status: 'error',
@@ -394,7 +473,43 @@ export const strategyStore = {
     evaluateAbort?.abort();
     evaluateAbort = null;
     evaluateSeq += 1;
-    setRun({ status: 'cancelled', requestKey: run.requestKey });
+    setRun({ status: 'cancelled', requestKey: run.requestKey, reason: 'user' });
+    const session = readEvalSession();
+    if (session) writeEvalSession({ ...session, status: 'settled' });
+  },
+
+  /**
+   * Sayfa yenilendikten sonra son testi geri yükler (bkz. EvalSession).
+   *
+   * - Sonuç geçmişte varsa (test bitmişti ya da yenileme sırasında sunucuda
+   *   tamamlandı) o gösterilir.
+   * - Test yenileme sırasında sürüyordu ve sonucu henüz yoksa "yarıda
+   *   kaldı" durumu gösterilir; kullanıcı yeniden çalıştırabilir (aynı
+   *   veriyle tekrar edilen test sunucu önbelleğinden hızlı döner).
+   * - Hata/boş sonuçla bitmiş test geri yüklenmez: kaydı yok, panel ilk
+   *   kullanım durumunda açılır.
+   */
+  restoreEvalSession: async (session: EvalSession): Promise<void> => {
+    const seq = evaluateSeq;
+    await strategyStore.fetchEvalHistory();
+    // Bu arada kullanıcı yeni bir test başlattıysa ona dokunma.
+    if (seq !== evaluateSeq || currentState.evalRun.status === 'running') return;
+    if (currentState.activeStrategy?.id !== session.strategyId) return;
+
+    const item = currentState.singleEvalHistory.find((h) => sameCombo(h, session.strategyId, session.request));
+    const finished =
+      item?.result && (session.status === 'settled' || item.executed_at !== session.previousExecutedAt);
+    if (item && finished) {
+      strategyStore.loadSingleEvalHistoryItem(item);
+      return;
+    }
+    if (session.status === 'running') {
+      setRun({
+        status: 'cancelled',
+        reason: 'interrupted',
+        requestKey: evaluationRequestKey(session.strategyId, strategyStamp(session.strategyId), session.request),
+      });
+    }
   },
 
   loadSingleEvalHistoryItem: (item: SingleEvaluationLogItem) => {
@@ -492,6 +607,7 @@ export const strategyStore = {
     evaluateAbort = null;
     evaluateSeq += 1;
     setRun({ status: 'idle' });
+    writeEvalSession(null);
   },
 
   // ─── Hata Temizleme ───────────────────────────────────────────────────
@@ -517,6 +633,7 @@ export function useStrategyStore(): StrategyState {
 }
 
 window.addEventListener('replay:session-cleared', () => {
+  writeEvalSession(null);
   evaluateAbort?.abort();
   evaluateAbort = null;
   evaluateSeq += 1;

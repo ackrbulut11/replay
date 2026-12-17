@@ -37,7 +37,11 @@ function evalResult(extra: Record<string, unknown> = {}) {
 
 type EvalHandler = (route: Route, body: Record<string, unknown>) => Promise<void> | void;
 
-async function setup(page: Page, onEvaluate: EvalHandler, opts: { listFails?: boolean } = {}) {
+async function setup(
+  page: Page,
+  onEvaluate: EvalHandler,
+  opts: { listFails?: boolean; history?: () => unknown[] } = {},
+) {
   await page.route('**/api/**', async (route) => {
     const url = route.request().url();
     if (url.includes('/auth/me')) return route.fulfill({ json: FAKE_USER });
@@ -54,7 +58,10 @@ async function setup(page: Page, onEvaluate: EvalHandler, opts: { listFails?: bo
         : route.fulfill({ json: { strategies: [STRATEGY], count: 1 } });
     }
     if (url.includes('/strategy/indicators')) return route.fulfill({ json: { indicators: [] } });
-    if (url.includes('/strategy/evaluations')) return route.fulfill({ json: { evaluations: [], count: 0 } });
+    if (url.includes('/strategy/evaluations')) {
+      const evaluations = opts.history?.() ?? [];
+      return route.fulfill({ json: { evaluations, count: evaluations.length } });
+    }
     if (url.includes('/strategy/templates')) return route.fulfill({ json: { templates: [] } });
     if (url.includes('/market/data') || url.includes('/market/window')) return route.fulfill({ json: [] });
     if (url.includes('/market/quotes')) return route.fulfill({ json: [] });
@@ -64,6 +71,17 @@ async function setup(page: Page, onEvaluate: EvalHandler, opts: { listFails?: bo
   await page.addInitScript((key) => window.localStorage.setItem(key, '1'), E2E_SESSION_KEY);
   await page.goto('/app/strategy');
   if (!opts.listFails) await page.getByText(STRATEGY.name, { exact: true }).first().click();
+}
+
+/** Sunucunun test geçmişine yazdığı kayıt (strategy_evaluations). */
+function historyItem(request: Record<string, unknown>, executedAt: string) {
+  return {
+    id: 'ev-1', strategy_id: STRATEGY.id, strategy_name: STRATEGY.name,
+    symbol: request.symbol, provider: request.provider, timeframe: request.timeframe,
+    executed_at: executedAt, total_bars: 1000, total_trades: 1, win_rate: 100, total_pnl_percent: 2.857,
+    request: { starting_balance: 10000, sizing: null, param_overrides: null, ...request },
+    result: evalResult({ symbol: request.symbol }),
+  };
 }
 
 const runButton = (page: Page) => page.getByRole('button', { name: /^Çalıştır$/ });
@@ -233,4 +251,71 @@ test('strateji listesi yüklenemezse "henüz strateji yok" değil hata gösteril
   await setup(page, (route) => route.fulfill({ json: evalResult() }), { listFails: true });
   await expect(page.getByTestId('strategy-list-error')).toBeVisible();
   await expect(page.getByTestId('strategy-list-empty')).toHaveCount(0);
+});
+
+test('sekmeden çıkıp dönünce seçim, form ve sonuç korunur', async ({ page }) => {
+  await setup(page, (route) => route.fulfill({ json: evalResult() }));
+  await page.getByLabel('Test aralığı').selectOption('365');
+  await runButton(page).click();
+  await expect(page.getByTestId('eval-result')).toBeVisible();
+
+  const nav = page.getByRole('navigation', { name: 'Ana gezinme' });
+  await nav.getByRole('button', { name: 'Grafik & Analiz' }).click();
+  await expect(page).toHaveURL(/\/app\/chart/);
+  await nav.getByRole('button', { name: 'Strateji Motoru' }).click();
+
+  await expect(page.getByTestId('eval-result')).toBeVisible();
+  await expect(page.getByLabel('Test aralığı')).toHaveValue('365');
+  await expect(page.getByTestId('eval-stale')).toHaveCount(0);
+});
+
+test('sayfa yenilenince son test sunucu geçmişinden geri yüklenir', async ({ page }) => {
+  let saved: Record<string, unknown> | null = null;
+  await setup(
+    page,
+    (route, body) => {
+      saved = body;
+      return route.fulfill({ json: evalResult({ symbol: body.symbol }) });
+    },
+    { history: () => (saved ? [historyItem(saved, '2026-12-17T10:00:00')] : []) },
+  );
+  await page.getByLabel('Sembol', { exact: true }).fill('ETHUSDT');
+  await runButton(page).click();
+  await expect(page.getByTestId('eval-result')).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByTestId('eval-result')).toBeVisible();
+  await expect(page.getByLabel('Sembol', { exact: true })).toHaveValue('ETHUSDT');
+  // Geçmişteki istek varsayılanlarla dolu döner; yine de "güncel değil" sayılmamalı.
+  await expect(page.getByTestId('eval-stale')).toHaveCount(0);
+});
+
+test('test sürerken sayfa yenilenirse "yarıda kaldı" gösterilir', async ({ page }) => {
+  await setup(page, () => new Promise<void>(() => undefined));
+  await runButton(page).click();
+  await expect(page.getByTestId('eval-running')).toBeVisible();
+
+  await page.reload();
+  const interrupted = page.getByTestId('eval-interrupted');
+  await expect(interrupted).toBeVisible();
+  await expect(interrupted.getByRole('button', { name: 'Yeniden çalıştır' })).toBeVisible();
+});
+
+test('yenileme sırasında sunucuda tamamlanan test sonucu gösterilir', async ({ page }) => {
+  let body: Record<string, unknown> | null = null;
+  let completed = false;
+  await setup(
+    page,
+    (_route, b) => {
+      body = b;
+      return new Promise<void>(() => undefined);
+    },
+    { history: () => (completed && body ? [historyItem(body, '2026-12-17T11:00:00')] : []) },
+  );
+  await runButton(page).click();
+  await expect(page.getByTestId('eval-running')).toBeVisible();
+
+  completed = true; // sunucu sonucu geçmişe yazdı
+  await page.reload();
+  await expect(page.getByTestId('eval-result')).toBeVisible();
 });

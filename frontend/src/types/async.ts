@@ -88,7 +88,12 @@ export type BacktestRun =
     }
   | { status: 'error'; error: AppError; requestKey: string }
   | { status: 'done'; result: EvaluateResponse; requestKey: string; warnings: RunWarning[] }
-  | { status: 'cancelled'; requestKey: string };
+  | {
+      status: 'cancelled';
+      requestKey: string;
+      /** `user`: kullanıcı iptal etti; `interrupted`: sayfa yenilenirken yarıda kaldı. */
+      reason?: 'user' | 'interrupted';
+    };
 
 /**
  * Exhaustive `switch` için derleme zamanı koruması.

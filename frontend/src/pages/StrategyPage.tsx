@@ -20,7 +20,7 @@ import BatchScannerTab from '../strategy/BatchScannerTab';
 import EvaluationResultView, { EvaluationRunningView } from '../strategy/EvaluationResultView';
 import ErrorBoundary from '../components/ErrorBoundary';
 import { EmptyState, ErrorState, WarningBanner } from '../components/ui/StateViews';
-import { useStrategyStore, strategyStore, evaluationRequestKey } from '../store/strategyStore';
+import { useStrategyStore, strategyStore, evaluationRequestKey, readEvalSession } from '../store/strategyStore';
 import { replayStore } from '../store/replayStore';
 import type {
   Strategy,
@@ -114,11 +114,44 @@ export default function StrategyPage({
     if (currentTimeframe) setEvalTimeframe(currentTimeframe);
   }, [currentTimeframe]);
 
-  // İlk yükleme: strateji listesi ve indikatörleri çek (otomatik seçim yapma, başlangıçta hiçbir strateji seçili olmasın)
+  /** Bir test isteğini forma yazar (geçmişten seçim ve oturum geri yükleme). */
+  const applyRequestToForm = (req: EvaluateRequest) => {
+    setEvalSymbol(req.symbol);
+    setEvalProvider(req.provider);
+    setEvalTimeframe(req.timeframe);
+    setEvalStart(req.start ?? '');
+    setEvalEnd(req.end ?? '');
+    if (req.limit_bars != null) setEvalLimitBars(req.limit_bars);
+    if (req.allow_short != null) setEvalAllowShort(req.allow_short);
+  };
+
+  // İlk yükleme: strateji listesi ve indikatörleri çek.
+  //
+  // Sekme her geçişte yeniden kuruluyor. Eskiden burada seçim her seferinde
+  // sıfırlanıyordu: grafiğe bakıp geri dönen kullanıcı stratejisini ve test
+  // sonucunu kaybediyordu. Artık:
+  //  - store'da seçili strateji varsa (sekme geçişi) o ve formu korunur;
+  //  - yoksa ama bu sekmede son bir test kaydı varsa (sayfa yenilendi) strateji
+  //    seçilir, form doldurulur ve sonuç sunucudaki geçmişten geri yüklenir;
+  //  - ikisi de yoksa (ilk açılış) hiçbir strateji seçili değildir.
   useEffect(() => {
-    strategyStore.setActiveStrategy(null);
-    setMode('list');
-    strategyStore.fetchStrategies();
+    const session = readEvalSession();
+    const existing = strategyStore.getState().activeStrategy;
+    if (existing) {
+      setMode('edit');
+      if (session?.strategyId === existing.id) applyRequestToForm(session.request);
+    } else {
+      setMode('list');
+    }
+    void strategyStore.fetchStrategies().then(() => {
+      if (existing || !session || strategyStore.getState().activeStrategy) return;
+      const saved = strategyStore.getState().strategies.find((st) => st.id === session.strategyId);
+      if (!saved) return;
+      strategyStore.setActiveStrategy(saved);
+      setMode('edit');
+      applyRequestToForm(session.request);
+      void strategyStore.restoreEvalSession(session);
+    });
     strategyStore.fetchIndicators();
   }, []);
 
@@ -153,14 +186,9 @@ export default function StrategyPage({
    * parametreleriyle geri yükle ve paneli aç — sonuç yeni çalıştırılmış gibi görünsün.
    */
   const handleHistorySelect = (item: SingleEvaluationLogItem) => {
-    const req = item.request;
-    setEvalSymbol(req?.symbol ?? item.symbol);
-    setEvalProvider(req?.provider ?? item.provider);
-    setEvalTimeframe(req?.timeframe ?? item.timeframe);
-    setEvalStart(req?.start ?? '');
-    setEvalEnd(req?.end ?? '');
-    if (req?.limit_bars != null) setEvalLimitBars(req.limit_bars);
-    if (req?.allow_short != null) setEvalAllowShort(req.allow_short);
+    applyRequestToForm(
+      item.request ?? { symbol: item.symbol, provider: item.provider, timeframe: item.timeframe },
+    );
   };
 
   /** Formdaki ayarlardan test isteği — hem çalıştırma hem "güncel mi" kontrolü bunu kullanır. */
@@ -352,7 +380,14 @@ export default function StrategyPage({
       case 'running':
         return <EvaluationRunningView startedAt={evalRun.startedAt} onCancel={() => strategyStore.cancelEvaluation()} />;
       case 'cancelled':
-        return (
+        return evalRun.reason === 'interrupted' ? (
+          <EmptyState
+            testId="eval-interrupted"
+            title="Önceki test sayfa yenilenirken yarıda kaldı"
+            description="Sonucu henüz kaydedilmemiş. Aynı ayarlarla yeniden çalıştırabilirsiniz; sunucu tamamladıysa kayıtlı sonuç hızlıca döner."
+            action={{ label: 'Yeniden çalıştır', onClick: () => void handleEvaluate() }}
+          />
+        ) : (
           <EmptyState
             testId="eval-cancelled"
             title="Test iptal edildi"

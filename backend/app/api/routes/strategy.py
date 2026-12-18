@@ -142,11 +142,21 @@ def get_strategy_templates():
 
 @router.get("/evaluations")
 def list_evaluations(
+    strategy_id: Optional[str] = Query(
+        None, min_length=1, max_length=64,
+        description="Yalnızca bu stratejinin kayıtları (verilmezse tümü — eski davranış)",
+    ),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Kullanıcının tekli test geçmişini döndürür (tüm stratejiler)."""
-    items = _repo.list_evaluations(db, current_user.id)
+    """Kullanıcının tekli test geçmişini döndürür.
+
+    Her kayıt sonucun tamamını (sinyaller dahil) taşıdığı için yanıt büyük:
+    10.000 mumluk bir test ≈32 KB, kullanıcı başına 30 kayıt. Tarayıcı sekmesi
+    yalnızca bir stratejinin kayıtlarını gösterdiği için ``strategy_id``
+    filtresi sunucuda uygulanır.
+    """
+    items = _repo.list_evaluations(db, current_user.id, strategy_id=strategy_id)
     return {"evaluations": items, "count": len(items)}
 
 

@@ -407,11 +407,16 @@ class StrategyRepository:
             db.delete(row)
         db.commit()
 
-    def list_evaluations(self, db: Session, user_id: str) -> list[dict]:
-        """Kullanıcının tekli test geçmişini döndürür (en yeni en başta)."""
+    def list_evaluations(self, db: Session, user_id: str, strategy_id: str | None = None) -> list[dict]:
+        """Kullanıcının tekli test geçmişini döndürür (en yeni en başta).
+
+        ``strategy_id`` verilirse yalnızca o stratejinin kayıtları döner.
+        """
+        query = db.query(StrategyEvaluation).filter(StrategyEvaluation.user_id == user_id)
+        if strategy_id:
+            query = query.filter(StrategyEvaluation.strategy_id == strategy_id)
         rows = (
-            db.query(StrategyEvaluation)
-            .filter(StrategyEvaluation.user_id == user_id)
+            query
             .order_by(StrategyEvaluation.created_at.desc())
             .limit(MAX_EVALUATIONS_PER_USER)
             .all()

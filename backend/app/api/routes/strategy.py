@@ -33,7 +33,8 @@ from app.engines.strategy_engine import (
     portfolio_from_batch,
 )
 from app.indicators.registry import IndicatorRegistry
-from app.core.errors import AppHTTPException
+from app.core.errors import AppHTTPException, symbol_not_found_error
+from app.data.providers.base import SymbolNotFoundError
 from app.core.security import RateLimiter
 from app.rules.templates import list_templates
 from app.rules.validation import StrategyValidationError
@@ -338,6 +339,8 @@ def evaluate_strategy(
             start_time=start_dt,
             end_time=end_dt,
         )
+    except SymbolNotFoundError as exc:
+        raise symbol_not_found_error(exc) from exc
     except ValueError as exc:
         raise AppHTTPException(
             400, str(exc), code="invalid_request", source="strategy", retryable=False,

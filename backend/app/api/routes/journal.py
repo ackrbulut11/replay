@@ -16,7 +16,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import get_current_user
+from app.core.errors import symbol_not_found_error
 from app.data.loader import loader as shared_loader, lookback_start_for_bars
+from app.data.providers.base import SymbolNotFoundError
 from app.database.models import JournalTrade, User
 from app.database.postgres import get_db
 from app.engines.execution import ExecutionCosts
@@ -334,6 +336,8 @@ def compare_session_with_strategy(
             start_time=lookback_start_for_bars(window[0], timeframe, 300),
             end_time=window[1],
         )
+    except SymbolNotFoundError as exc:
+        raise symbol_not_found_error(exc) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:

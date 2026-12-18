@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
 import pandas as pd
 from datetime import datetime
-from .base import IDataProvider
+from .base import IDataProvider, SymbolNotFoundError
 
 logger = logging.getLogger(__name__)
 
@@ -171,6 +171,16 @@ def _thread_session() -> requests.Session:
     return session
 
 
+def _is_invalid_symbol(response: requests.Response) -> bool:
+    """Binance "Invalid symbol" (HTTP 400, kod -1121) mi?"""
+    if response.status_code != 400:
+        return False
+    try:
+        return int(response.json().get("code")) == -1121
+    except Exception:
+        return False
+
+
 class BinanceProvider(IDataProvider):
     def _fetch_kucoin_fallback(
         self, symbol: str, timeframe: str, start_time: datetime, end_time: datetime
@@ -280,6 +290,12 @@ class BinanceProvider(IDataProvider):
                 continue
             if response.status_code == 200:
                 return response.json()
+            if _is_invalid_symbol(response):
+                # Kalıcı kullanıcı hatası: diğer yansılar, sayfa denemeleri ve
+                # KuCoin yedeği de aynı cevabı verir; yalnızca süreyi uzatırlar.
+                raise SymbolNotFoundError(
+                    f"Binance'te böyle bir sembol yok: {params.get('symbol')}"
+                )
         return None
 
     def fetch_ohlcv(

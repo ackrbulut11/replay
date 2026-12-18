@@ -21,6 +21,8 @@ from fastapi.responses import JSONResponse
 
 from app.auth.dependencies import get_current_user
 from app.core.config import settings
+from app.core.errors import symbol_not_found_error
+from app.data.providers.base import SymbolNotFoundError
 from app.core.perf import carry_request_context, note_rows
 from app.core.security import RateLimiter
 from app.data.loader import (
@@ -307,6 +309,8 @@ def get_market_window(
             bars_before=bars_before,
             bars_after=bars_after,
         )
+    except SymbolNotFoundError as exc:
+        raise symbol_not_found_error(exc) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
@@ -371,6 +375,8 @@ def get_market_data(
         )
         return _candles_response(df)
 
+    except SymbolNotFoundError as exc:
+        raise symbol_not_found_error(exc) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:

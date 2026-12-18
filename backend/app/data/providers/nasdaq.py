@@ -3,7 +3,7 @@ import logging
 import requests
 import pandas as pd
 from datetime import datetime
-from .base import IDataProvider
+from .base import IDataProvider, SymbolNotFoundError
 from . import twelvedata
 from app.utils.time import utc_now
 
@@ -166,7 +166,7 @@ class NasdaqProvider(IDataProvider):
                 if response.status_code == 404:
                     # Sembol yok: bu bir kullanıcı hatasıdır, ikincil kaynak da
                     # bulamaz. Yedeğe düşmenin anlamı yok.
-                    raise RuntimeError(
+                    raise SymbolNotFoundError(
                         f"Yahoo Finance sembolü bulamadı ({symbol}). "
                         f"NASDAQ hisseleri için şirket adı yerine borsa kodunu kullandığınızdan emin olun (Örn: NVIDIA yerine NVDA, APPLE yerine AAPL, TESLA yerine TSLA)."
                     )

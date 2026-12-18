@@ -184,3 +184,21 @@ def install_error_handlers(app: Any) -> None:
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)
+
+    from app.data.providers.base import SymbolNotFoundError
+
+    app.add_exception_handler(SymbolNotFoundError, symbol_not_found_handler)
+
+
+def symbol_not_found_error(exc: Exception) -> AppHTTPException:
+    """Sağlayıcının "böyle sembol yok" cevabı → 404 ``symbol_not_found``.
+
+    Boş aralıktan (``data_range_empty``) ayrı bir koddur: aralığı değiştirmek
+    işe yaramaz, sembolün kendisi yanlış.
+    """
+    return AppHTTPException(404, str(exc), code="symbol_not_found", source="data", retryable=False)
+
+
+async def symbol_not_found_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Route'un yakalamadığı ``SymbolNotFoundError`` da 500 değil 404 olsun."""
+    return await app_http_exception_handler(request, symbol_not_found_error(exc))

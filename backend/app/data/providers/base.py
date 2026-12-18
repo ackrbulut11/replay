@@ -2,6 +2,20 @@ from abc import ABC, abstractmethod
 from datetime import datetime
 import pandas as pd
 
+
+class SymbolNotFoundError(RuntimeError):
+    """Sağlayıcı sembolün VAR OLMADIĞINI açıkça söyledi (geçici arıza değil).
+
+    Ağ/erişim hatasından ayrı tutulur: o yeniden denenir ve yedek kaynağa
+    düşer; bu ise kullanıcının girdisidir, yeniden denemek ya da yedeğe gitmek
+    yalnızca süreyi uzatır. Ölçüm: Binance'te olmayan bir sembol, tüm yansılar
+    × sayfa denemesi × KuCoin yedeği boyunca ~11 sn sürüp boş liste (200)
+    dönüyordu. API katmanı bunu 404 ``symbol_not_found`` yapar.
+
+    ``RuntimeError`` alt sınıfıdır: eskiden atılan RuntimeError'ı yakalayan
+    kod değişmeden çalışır.
+    """
+
 class IDataProvider(ABC):
     @abstractmethod
     def fetch_ohlcv(

@@ -1,4 +1,5 @@
 import type { Config } from 'tailwindcss';
+import plugin from 'tailwindcss/plugin';
 
 /**
  * REPLAY tasarım token'ları.
@@ -204,5 +205,22 @@ export default {
       },
     },
   },
-  plugins: [],
+  plugins: [
+    /**
+     * Grafik araç çubuğu varyantları — EKRANA değil, çubuğun kendi
+     * genişliğine bakar (`@container chartbar`). Grafik alanının genişliği
+     * ekrandan değil sol ray + sağ izleme listesi panelinden (220–480 px,
+     * sürüklenebilir) kalan yerden belirlenir: `lg:` ile yazılmış şerit
+     * 1024 px ekranda ~620 px'lik grafiğe tek satır sığmaya çalışıyor,
+     * "Replay" düğmesi "Indicators/Dates/LOG"un altına giriyordu.
+     */
+    plugin(({ addVariant }) => {
+      // Tek satır ~695 px; açıkken kısa strateji rozeti (~75 px) de sığmalı.
+      addVariant('bar', '@container chartbar (min-width: 50rem)');
+      addVariant('bar-xl', '@container chartbar (min-width: 64rem)');
+      // Strateji rozetinin uzun metni (~230 px) bar-xl satırına da eklenince
+      // sığması için gereken genişlik.
+      addVariant('bar-2xl', '@container chartbar (min-width: 76rem)');
+    }),
+  ],
 } satisfies Config;

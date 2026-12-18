@@ -2950,8 +2950,13 @@ export default function CandleChart({
           düğmesiyle şeridin altına açılır. Şerit `z-30` ve dolu zeminli
           olduğu için açıldığında altındaki çizim araç çubuğunun üstünü
           temiz şekilde örter. */}
+      {/* Dış kutu `chartbar` container'ıdır: içteki `bar:`/`bar-xl:` sınıfları
+          ekran genişliğine değil bu kutunun genişliğine bakar (bkz.
+          tailwind.config.ts). Konumu `left-2 right-2` ile belirlendiği için
+          genişliği içeriğe bağlı değildir — inline-size container güvenli. */}
+      <div data-testid="chart-toolbar" className="absolute top-2 left-2 right-2 z-40 [container-type:inline-size] [container-name:chartbar] bg-canvas border border-line rounded-xl shadow-2xl backdrop-blur-md text-content-strong">
       <div
-        className={`absolute top-2 left-2 right-2 z-40 flex min-h-[3rem] flex-wrap items-center gap-y-2 bg-canvas border border-line rounded-xl px-2.5 py-1.5 shadow-2xl backdrop-blur-md text-content-strong lg:h-12 lg:flex-nowrap lg:justify-between lg:px-3.5 lg:py-0 ${
+        className={`flex min-h-[3rem] flex-wrap items-center gap-y-2 px-2.5 py-1.5 bar:h-12 bar:flex-nowrap bar:justify-between bar:px-3.5 bar:py-0 ${
           /* Açıkken sola yaslanır: satırlar sıkı dolar ve okuma sırası
              bozulmaz. Kapalıyken iki uca yaslanır — sembol solda, "Araçlar"
              sağda. */
@@ -2959,10 +2964,10 @@ export default function CandleChart({
         }`}
       >
         {/* Sol Taraf: Logo & Sembol & Sağlayıcı & Zaman Dilimi */}
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2 lg:flex-nowrap lg:gap-x-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2 bar:flex-nowrap bar:gap-x-3">
           {/* Logo / Başlık — dar ekranda yer kaplamasın diye gizli; kimlik
               zaten sol gezinme rayındaki logoda. */}
-          <div className="hidden xl:flex items-center gap-1.5 border-r border-line pr-3 h-5">
+          <div className="hidden bar-xl:flex items-center gap-1.5 border-r border-line pr-3 h-5">
             {/* Landing'deki ikizi gibi bu wordmark de gradient metindi.
                 Grafik araç çubuğunda, mumların hemen üstünde duran mavi-yeşil-mor
                 bir geçiş, grafiğin kendi renkleriyle yarışıyordu. */}
@@ -2980,7 +2985,7 @@ export default function CandleChart({
             >
               <Search className="w-3.5 h-3.5 shrink-0 text-accent-400 group-hover:scale-110 transition-transform" />
               <div className="flex items-center gap-1">
-                <span className="hidden xl:inline font-mono text-2xs text-content-faint font-medium select-none">Symbol:</span>
+                <span className="hidden bar-xl:inline font-mono text-2xs text-content-faint font-medium select-none">Symbol:</span>
                 <span className="text-xs font-medium text-content-strong font-mono tracking-tight group-hover:text-accent-400">
                   {/*
                     Kör modda sembol adı gizlenir: "bu BTC, 2021'de yükseldi"
@@ -2996,7 +3001,7 @@ export default function CandleChart({
                 Dar ekranda ikincil: "Araçlar" satırında yerini alır. */}
             <button
               onClick={() => watchlistStore.toggleSymbol(symbol, provider)}
-              className={`hidden lg:block p-1.5 rounded-lg border transition-all ${
+              className={`hidden bar:block p-1.5 rounded-lg border transition-all ${
                 isBookmarked
                   ? 'bg-warn-500/15 text-warn-300 border-warn-500/30 shadow-xs'
                   : 'bg-white/[0.03] border-line text-content-faint hover:text-warn-400 hover:bg-white/[0.06]'
@@ -3010,7 +3015,7 @@ export default function CandleChart({
           {/* Zaman Dilimi Seçimi — sembolle birlikte, her genişlikte görünen
               iki temel kontrolden biri. */}
           <div className="flex items-center gap-1 bg-white/[0.03] border border-line rounded-lg px-2.5 py-1">
-            <span className="hidden xl:inline font-mono text-2xs text-content-faint font-medium select-none">Interval</span>
+            <span className="hidden bar-xl:inline font-mono text-2xs text-content-faint font-medium select-none">Interval</span>
             <select
               value={timeframe}
               onChange={(e) => handleTimeframeChange(e.target.value)}
@@ -3049,9 +3054,9 @@ export default function CandleChart({
           <div
             className={`${
               isCompactToolsOpen ? 'flex' : 'hidden'
-            } lg:flex items-center gap-1 bg-white/[0.03] border border-line rounded-lg px-2.5 py-1`}
+            } bar:flex items-center gap-1 bg-white/[0.03] border border-line rounded-lg px-2.5 py-1`}
           >
-            <span className="hidden xl:inline font-mono text-2xs text-content-faint font-medium select-none">Grafik</span>
+            <span className="hidden bar-xl:inline font-mono text-2xs text-content-faint font-medium select-none">Grafik</span>
             <select
               value={chartType}
               onChange={(e) => setChartType(e.target.value as 'candlestick' | 'line')}
@@ -3070,7 +3075,7 @@ export default function CandleChart({
             onClick={handleToggleReplayMode}
             className={`${
               isCompactToolsOpen ? 'flex' : 'hidden'
-            } lg:flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded-lg border transition-all select-none ${
+            } bar:flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded-lg border transition-all select-none ${
               replayState.isReplayActive
                 ? 'bg-warn-500/15 text-warn-300 border-warn-500/40 shadow-xs'
                 : 'bg-white/[0.03] border-line text-content hover:bg-white/[0.06] hover:text-content-strong'
@@ -3106,14 +3111,14 @@ export default function CandleChart({
               <Zap className="w-3.5 h-3.5 shrink-0 text-accent-400" />
               {/* Dar ekranda aynı bilgi kısaltılır: rozet tam metniyle
                   şeridi ikinci satıra taşırıp mumların üstünü kapatıyordu. */}
-              <span className="hidden lg:inline">
+              <span className="hidden bar-2xl:inline">
                 Strateji ({evaluateResult.total_trades ?? 0} İşlem ·{' '}
                 {shownSignalCount < evaluateResult.signals.length
                   ? `${shownSignalCount}/${evaluateResult.signals.length}`
                   : evaluateResult.signals.length}{' '}
                 Sinyal)
               </span>
-              <span className="lg:hidden font-mono">
+              <span className="bar-2xl:hidden font-mono">
                 {evaluateResult.total_trades ?? 0}i ·{' '}
                 {shownSignalCount < evaluateResult.signals.length
                   ? `${shownSignalCount}/${evaluateResult.signals.length}`
@@ -3136,7 +3141,7 @@ export default function CandleChart({
             Yükleme göstergesi burada da tekrar eder: açılır satır kapalıyken
             asıl spinner gizli kalıyor ve "bir şey oluyor mu" sorusu
             cevapsız kalıyordu. */}
-        <div className="flex items-center gap-1 lg:hidden">
+        <div className="flex items-center gap-1 bar:hidden">
           {loading && <Loader2 className="w-4 h-4 animate-spin text-accent-400" />}
           <button
             onClick={() => setIsCompactToolsOpen((v) => !v)}
@@ -3156,7 +3161,7 @@ export default function CandleChart({
         <div
           className={`${
             isCompactToolsOpen ? 'flex w-full border-t border-line-subtle pt-2' : 'hidden'
-          } lg:flex lg:w-auto lg:border-t-0 lg:pt-0 flex-wrap items-center gap-2`}
+          } bar:flex bar:w-auto bar:border-t-0 bar:pt-0 flex-wrap items-center gap-2`}
         >
           {/* İzleme listesi ve alarmlar — `lg`nin altında sağdaki dikey ray
               gizli olduğu için bu iki araç buradan açılır. */}
@@ -3313,11 +3318,12 @@ export default function CandleChart({
           {/* Loading Spinner — dar ekranda "Araçlar" düğmesinin yanındaki
               kopyası görünür (bu satır kapalıyken de haber verebilsin diye). */}
           {loading && (
-            <div className="ml-1 hidden text-accent-400 animate-spin lg:block">
+            <div className="ml-1 hidden text-accent-400 animate-spin bar:block">
               <Loader2 className="w-4 h-4" />
             </div>
           )}
         </div>
+      </div>
       </div>
 
       {/* Dikey Çizim Toolbarı - Yüzen Kontrol Paneli Araç Çubuğunun Altında

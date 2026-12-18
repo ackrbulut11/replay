@@ -632,6 +632,8 @@ def _run_batch_scan_job(
     try:
         raw_results: list[dict] = []
         for index, sym in enumerate(symbols):
+            if _scanner.is_cancelled(db, scan_id):
+                break
             future = executor.submit(
                 _engine.evaluate_symbol,
                 strategy=strategy,
@@ -814,6 +816,25 @@ def save_strategy_scan(
         user_id=current_user.id,
     )
     return {"message": "Tarama kaydedildi", "scan": scan_item}
+
+
+@router.post("/{strategy_id}/scans/{scan_id}/cancel")
+def cancel_scan(
+    scan_id: str,
+    strategy: dict = Depends(get_owned_strategy),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Arka planda çalışan taramayı durdurur (yalnızca sahibi; idempotent).
+
+    Taranmış sembollerin sonuçları ve onların portföy özeti korunur; durum
+    ``cancelled`` olur. Bitmiş bir tarama için çağrı bir şey değiştirmez ve
+    güncel kaydı döndürür.
+    """
+    scan = _scanner.cancel_scan(db, strategy["id"], scan_id, current_user.id)
+    if not scan:
+        raise HTTPException(status_code=404, detail="Tarama bulunamadı")
+    return scan
 
 
 @router.get("/{strategy_id}/scans/{scan_id}/status")

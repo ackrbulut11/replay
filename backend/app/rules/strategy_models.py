@@ -471,7 +471,8 @@ class BatchEvaluateResultItem(BaseModel):
 class ScanHistoryItem(BaseModel):
     """Kayıtlı tarama geçmişi öğesi.
 
-    `status`: "running" (arka planda devam ediyor) | "done" | "error".
+    `status`: "running" (arka planda devam ediyor) | "done" | "error" |
+    "cancelled" (kullanıcı durdurdu; o ana kadarki sonuçlar korunur).
     Tarama arka planda ilerledikçe `results`/`scanned_count` kademeli olarak dolar.
     """
 

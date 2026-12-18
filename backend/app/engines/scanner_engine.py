@@ -210,7 +210,10 @@ class ScannerEngine:
         row = db.query(StrategyScan).filter(StrategyScan.id == scan_id).first()
         if not row:
             return
-        row.status = "done"
+        # İptal edilmiş tarama "done"a çevrilmez; yarım sonuçların portföyü
+        # yine de saklanır.
+        if row.status != "cancelled":
+            row.status = "done"
         if portfolio is not None:
             row.portfolio = portfolio
         db.commit()
@@ -219,8 +222,44 @@ class ScannerEngine:
     def fail_scan(self, db: Session, scan_id: str, error: str) -> None:
         """Taramayı hata ile sonlanmış olarak işaretler."""
         row = db.query(StrategyScan).filter(StrategyScan.id == scan_id).first()
-        if not row:
+        if not row or row.status == "cancelled":
             return
         row.status = "error"
         row.error = error
         db.commit()
+
+    def cancel_scan(self, db: Session, strategy_id: str, scan_id: str, user_id: str) -> Optional[dict]:
+        """Çalışan taramayı iptal olarak işaretler (yalnızca sahibi).
+
+        Idempotent: bitmiş/hatalı/zaten iptal edilmiş taramaya dokunmaz, güncel
+        durumunu döndürür — aynı isteğin tekrarı (çift tık, ağ yeniden denemesi)
+        güvenlidir. Çalışan sembol yarıda kesilmez (Python thread'i
+        durdurulamaz); arka plan işi bir sonraki sembolden önce bu durumu
+        görüp durur.
+        """
+        row = (
+            db.query(StrategyScan)
+            .filter(
+                StrategyScan.id == scan_id,
+                StrategyScan.strategy_id == strategy_id,
+                StrategyScan.user_id == user_id,
+            )
+            .first()
+        )
+        if not row:
+            return None
+        if row.status == "running":
+            row.status = "cancelled"
+            row.error = None
+            db.commit()
+            db.refresh(row)
+        return self._row_to_item(row)
+
+    def is_cancelled(self, db: Session, scan_id: str) -> bool:
+        """Arka plan işi için: tarama başka bir istekte iptal edildi mi?
+
+        Varlık değil yalnızca kolon sorgulanır: oturumun kimlik haritasındaki
+        eski ``status`` değeri değil, veritabanındaki güncel değer okunur.
+        """
+        status = db.query(StrategyScan.status).filter(StrategyScan.id == scan_id).scalar()
+        return status == "cancelled"

@@ -20,6 +20,7 @@ import {
   Calendar,
   AlertCircle,
   GripHorizontal,
+  Square,
 } from 'lucide-react';
 import type {
   Strategy,
@@ -238,6 +239,10 @@ export default function BatchScannerTab({
   const [singleEvaluations, setSingleEvaluations] = useState<SingleEvaluationLogItem[]>([]);
   const pollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeScanIdRef = useRef<string | null>(null);
+  // "Durdur"a basıldı mı? Favoriler taraması sağlayıcı başına ayrı tarama
+  // başlattığı için, iptalden sonra sıradaki sağlayıcıya geçilmemeli.
+  const cancelRequestedRef = useRef(false);
+  const [isCancelling, setIsCancelling] = useState(false);
 
   // Filtreleme & Arama
   const [searchQuery, setSearchQuery] = useState('');
@@ -348,6 +353,7 @@ export default function BatchScannerTab({
         }
 
         setLatestScanTime(scan.created_at);
+        setIsCancelling(false);
         if (scan.status === 'error') {
           setScanError(scan.error || 'Tarama sırasında bir hata oluştu');
         }
@@ -452,6 +458,7 @@ export default function BatchScannerTab({
     let firstError: string | null = null;
 
     for (const [prov, symbols] of byProvider) {
+      if (cancelRequestedRef.current) break;
       try {
         const scan = await strategyApi.batchEvaluateStrategy(strategy.id, {
           symbols,
@@ -509,6 +516,7 @@ export default function BatchScannerTab({
     }
 
     if (firstError) setScanError(firstError);
+    setIsCancelling(false);
     setLatestScanTime(new Date().toISOString());
     setSelectedScanId('');
     setScanProgress(null);
@@ -526,6 +534,8 @@ export default function BatchScannerTab({
 
     if (pollTimeoutRef.current) clearTimeout(pollTimeoutRef.current);
     activeScanIdRef.current = null;
+    cancelRequestedRef.current = false;
+    setIsCancelling(false);
     setIsScanning(true);
     setScanError(null);
     setResults([]);
@@ -552,6 +562,20 @@ export default function BatchScannerTab({
       setScanError(errorMessage(err, 'Tarama başlatılırken bir hata oluştu'));
       setScanProgress(null);
       setIsScanning(false);
+    }
+  };
+
+  // Taramayı durdur — sunucu bir sonraki sembolden önce durur; takip (polling)
+  // `cancelled` durumunu görünce kendiliğinden biter, yarım sonuçlar ekranda kalır.
+  const handleCancelScan = async () => {
+    cancelRequestedRef.current = true;
+    const scanId = activeScanIdRef.current;
+    if (!scanId) return;
+    setIsCancelling(true);
+    try {
+      await strategyApi.cancelScan(strategy.id, scanId);
+    } catch (err: unknown) {
+      setScanError(errorMessage(err, 'Tarama durdurulamadı'));
     }
   };
 
@@ -744,7 +768,7 @@ export default function BatchScannerTab({
             </div>
 
             {/* Çalıştır Butonu */}
-            <div className="md:col-span-2 flex items-end">
+            <div className="md:col-span-2 flex items-end gap-2">
               <button
                 onClick={handleRunScan}
                 disabled={isScanning}
@@ -762,6 +786,20 @@ export default function BatchScannerTab({
                   </>
                 )}
               </button>
+              {isScanning && (
+                <button
+                  type="button"
+                  onClick={() => void handleCancelScan()}
+                  disabled={isCancelling}
+                  title="Taramayı durdur — taranan sembollerin sonuçları korunur"
+                  aria-label="Taramayı durdur"
+                  data-testid="scan-cancel"
+                  className="flex items-center justify-center gap-1 py-2 px-3 border border-line-strong hover:border-loss-500/60 hover:text-loss-400 disabled:opacity-50 disabled:cursor-not-allowed text-content text-xs rounded-xl transition-all cursor-pointer"
+                >
+                  <Square className="w-3.5 h-3.5" />
+                  {isCancelling ? 'Durduruluyor…' : 'Durdur'}
+                </button>
+              )}
             </div>
           </div>
 

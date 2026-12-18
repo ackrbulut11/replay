@@ -461,7 +461,8 @@ export interface BatchEvaluateResultItem {
 }
 
 /** Tarama durumu: "running" arka planda devam ediyor, "done"/"error" tamamlandı. */
-export type ScanStatus = 'running' | 'done' | 'error';
+/** `cancelled`: kullanıcı durdurdu; o ana kadar taranan sembollerin sonuçları korunur. */
+export type ScanStatus = 'running' | 'done' | 'error' | 'cancelled';
 
 export interface ScanHistoryItem {
   scan_id: string;

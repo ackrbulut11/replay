@@ -87,6 +87,15 @@ export async function getScanStatus(id: string, scanId: string): Promise<ScanHis
   return request(`${API_BASE}/${id}/scans/${scanId}/status`);
 }
 
+/**
+ * Arka planda çalışan taramayı durdurur. Idempotent: bitmiş taramada bir şey
+ * değiştirmez, güncel kaydı döndürür. Çalışan sembol yarıda kesilmez; sunucu
+ * bir sonraki sembolden önce durur.
+ */
+export async function cancelScan(id: string, scanId: string): Promise<ScanHistoryItem> {
+  return request(`${API_BASE}/${id}/scans/${scanId}/cancel`, { method: 'POST' });
+}
+
 export async function getScanHistory(
   id: string
 ): Promise<{ strategy_id: string; scans: ScanHistoryItem[]; latest: ScanHistoryItem | null }> {
@@ -151,6 +160,7 @@ export const strategyApi = {
   evaluateStrategy,
   batchEvaluateStrategy,
   getScanStatus,
+  cancelScan,
   getScanHistory,
   saveScanResult,
   getEvaluationHistory,

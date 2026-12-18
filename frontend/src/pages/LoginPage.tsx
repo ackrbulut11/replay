@@ -37,6 +37,8 @@ export const LoginPage: React.FC<{ onBack?: () => void }> = () => {
   const { isAuthenticated, loginWithGoogle } = useAuth();
   const navigate = useNavigate();
   const [error, setError] = React.useState<string | null>(null);
+  /** Google kimliği alındı, backend'e gönderiliyor (bkz. AuthContext.loginWithGoogle). */
+  const [isSigningIn, setIsSigningIn] = React.useState(false);
   const [animKey, setAnimKey] = React.useState(0);
 
   if (isAuthenticated) {
@@ -62,11 +64,15 @@ export const LoginPage: React.FC<{ onBack?: () => void }> = () => {
     }
     try {
       setError(null);
+      setIsSigningIn(true);
       await loginWithGoogle(credentialResponse.credential);
       navigate('/app', { replace: true });
     } catch (err: unknown) {
+      setIsSigningIn(false);
       const raw = errorMessage(err, '');
-      if (viaDev && raw.includes('Google')) {
+      // Yalnızca backend'in "Google kimlik doğrulaması …" reddi: sunucuya
+      // ulaşılamadı metni de "Google" geçiyor ama token'la ilgisi yok.
+      if (viaDev && raw.includes('Google kimlik')) {
         setError(
           'Dev girişi reddedildi: frontend/.env.local içindeki VITE_DEV_LOGIN_TOKEN ile ' +
             "backend/.env içindeki DEV_LOGIN_TOKEN birebir aynı olmalı. Değiştirdiyseniz " +
@@ -105,12 +111,18 @@ export const LoginPage: React.FC<{ onBack?: () => void }> = () => {
             </p>
 
             {error && (
-              <p className="mt-5 max-w-[380px] rounded-md border border-loss-500/20 bg-loss-500/[0.06] px-3 py-2 text-sm text-loss-400/90">
+              <p role="alert" className="mt-5 max-w-[380px] rounded-md border border-loss-500/20 bg-loss-500/[0.06] px-3 py-2 text-sm text-loss-400/90">
                 {error}
               </p>
             )}
 
-            <div className="mt-8">
+            {/* `color-scheme: light` bilerek: sayfa `dark`, Google'ın buton
+                iframe'inin içi ise `light`. İkisi farklı olunca tarayıcı
+                iframe'i şeffaf değil opak beyaz zeminle boyuyor — tanınmış
+                hesapla gelen kişiselleştirilmiş butonun ("Sign in as …")
+                çevresinde beyaz bir çerçeve kalıyordu. Aynı şemayı vermek
+                zemini şeffaf bırakır; butonun kendi koyu teması değişmez. */}
+            <div className="mt-8" style={{ colorScheme: 'light' }}>
               <GoogleLogin
                 onSuccess={handleSuccess}
                 onError={handleError}
@@ -122,12 +134,19 @@ export const LoginPage: React.FC<{ onBack?: () => void }> = () => {
               />
             </div>
 
+            {isSigningIn && (
+              <p role="status" className="mt-3 text-sm text-content-muted">
+                Signing you in…
+              </p>
+            )}
+
             {/* Yalnızca yerel geliştirme derlemesinde görünür (import.meta.env.DEV).
                 Google akışını atlayıp backend'in DEV_LOGIN_TOKEN bypass'ını kullanır
                 (bkz. backend/.env, .env.example ve auth/dependencies.py). Üretim
                 build'inde bu buton hiç render edilmez. */}
             {import.meta.env.DEV && import.meta.env.VITE_DEV_LOGIN_TOKEN && (
               <button
+                disabled={isSigningIn}
                 onClick={() =>
                   handleSuccess({ credential: import.meta.env.VITE_DEV_LOGIN_TOKEN }, true)
                 }

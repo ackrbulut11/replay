@@ -164,6 +164,8 @@ async def lifespan(_: FastAPI):
             scheduler.shutdown(wait=False)
 
 
+GZIP_COMPRESS_LEVEL = 5
+
 app = FastAPI(
     title="Trading Research Platform API",
     version="0.1.0",
@@ -191,16 +193,22 @@ if settings.FRONTEND_URL and settings.FRONTEND_URL not in origins:
 # Yanıt sıkıştırması. Piyasa uçları JSON mum dizisi döndürüyor ve bu diziler
 # büyük: 20.000 mumluk bir 1s yanıtı ~2,4 MB, 100.000 mumluk bir 5dk yanıtı
 # ~12 MB. Mumlar birbirine çok benzeyen kısa sayı dizileri olduğu için gzip
-# bunları ~10 katı sıkıştırır. Render ile tarayıcı arasındaki bu aktarım,
+# bunları ~4 katı sıkıştırır (ölçüm: 2,06 MB → 527 KB). Render ile tarayıcı arasındaki bu aktarım,
 # önbellek tamamen sıcakken bile "veri yükleniyor" süresinin büyük kısmıydı.
 #
 # `minimum_size`: küçük JSON yanıtlarını sıkıştırmak kazandırmaz, CPU harcar.
+#
+# `compresslevel`: Starlette varsayılanı 9 ve bu, sıcak önbellekte bile
+# grafiğin ana isteğinin en pahalı adımıydı. Ölçüm (20.000 mumluk 1h yanıtı,
+# 2,06 MB): seviye 9 → 398 ms CPU / 518 KB; seviye 5 → 110 ms / 527 KB
+# (%1,6 büyük). Yük testinde (8 eşzamanlı istemci) uç saniyede ~3 istekle
+# sınırlıydı. Render free'nin kısıtlı CPU'sunda fark daha da büyür.
 app.add_middleware(RequestBodyLimitMiddleware, max_bytes=5 * 1024 * 1024)
 app.add_middleware(
     SecurityHeadersMiddleware,
     production=settings.ENVIRONMENT == "production",
 )
-app.add_middleware(GZipMiddleware, minimum_size=1024)
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=GZIP_COMPRESS_LEVEL)
 
 # Performans ölçümü (geliştirme aracı, üretimde kendiliğinden kapalı).
 #

@@ -59,5 +59,28 @@ class TestSafeJson(unittest.TestCase):
 
 
 
+class TestGzipLevel(unittest.TestCase):
+    def test_gzip_uses_cheaper_level_and_still_compresses(self):
+        from fastapi.middleware.gzip import GZipMiddleware
+
+        from main import GZIP_COMPRESS_LEVEL, app
+
+        gz = [m for m in app.user_middleware if m.cls is GZipMiddleware]
+        self.assertEqual(len(gz), 1)
+        self.assertEqual(gz[0].kwargs.get("compresslevel"), GZIP_COMPRESS_LEVEL)
+        self.assertLess(GZIP_COMPRESS_LEVEL, 9)
+
+        mini = FastAPI(default_response_class=SafeJSONResponse)
+        mini.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=GZIP_COMPRESS_LEVEL)
+
+        @mini.get("/big")
+        def big():
+            return [{"time": i, "open": 1.5 + i, "close": 2.5} for i in range(2000)]
+
+        r = TestClient(mini).get("/big", headers={"Accept-Encoding": "gzip"})
+        self.assertEqual(r.headers.get("content-encoding"), "gzip")
+        self.assertEqual(len(r.json()), 2000)
+
+
 if __name__ == "__main__":
     unittest.main()

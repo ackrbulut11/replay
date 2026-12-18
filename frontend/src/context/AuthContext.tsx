@@ -34,6 +34,11 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const API_BASE_URL = '/api';
 
+/** Giriş ekranı İngilizce olduğu için (bkz. LoginPage) bu metin de İngilizce. */
+const SERVER_UNREACHABLE_MESSAGE =
+  'Google sign-in worked, but the REPLAY server is not responding right now. ' +
+  'It may be starting up — please try again in a minute.';
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
@@ -100,9 +105,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const loginWithGoogle = async (credential: string) => {
     clearSession();
     const generation = getSessionGeneration();
-    setIsLoading(true);
+    // `isLoading` burada BİLEREK değiştirilmez: o yalnızca açılıştaki oturum
+    // geri yüklemesi içindir ve PublicOnlyRoute onu görünce giriş sayfasını
+    // söküp yerine spinner koyar. Eskiden giriş isteği sırasında true
+    // yapılıyordu; sayfa sökülüyor, istek başarısız olunca sıfırdan çiziliyor
+    // ve hata mesajı da kayboluyordu — kullanıcıya "Google'la girdim ama beni
+    // giriş sayfasına geri attı" gibi görünüyordu. Bekleme durumu LoginPage'in
+    // kendi state'inde tutulur.
+    let res: Response;
     try {
-      const res = await fetch(`${API_BASE_URL}/auth/google`, {
+      res = await fetch(`${API_BASE_URL}/auth/google`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
@@ -110,30 +122,35 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         credentials: 'include',
         body: JSON.stringify({ credential })
       });
-
-      if (!res.ok) {
-        // Gövde her zaman JSON değil: Vite dev proxy backend'e ulaşamadığında
-        // düz metin bir 500 döndürüyor ve `res.json()` burada SyntaxError
-        // fırlatıyordu — kullanıcı giriş ekranında "Unexpected token" görüyordu.
-        let detail = '';
-        try {
-          detail = (await res.json())?.detail ?? '';
-        } catch {
-          detail = '';
-        }
-        if (!detail && res.status >= 500) {
-          detail = 'Sunucuya ulaşılamadı. Backend çalışıyor mu?';
-        }
-        throw new Error(detail || `Giriş başarısız (HTTP ${res.status})`);
-      }
-
-      const data = await res.json();
-      assertSessionGeneration(generation);
-      setSessionAccessToken(data.access_token);
-      setUser(data.user);
-    } finally {
-      if (generation === getSessionGeneration()) setIsLoading(false);
+    } catch {
+      // Ağ hatası: tarayıcının ham "Failed to fetch" metni yerine.
+      throw new Error(SERVER_UNREACHABLE_MESSAGE);
     }
+
+    if (!res.ok) {
+      // Gövde her zaman JSON değil: Vite dev proxy backend'e ulaşamadığında
+      // düz metin bir 500 döndürüyor ve `res.json()` burada SyntaxError
+      // fırlatıyordu — kullanıcı giriş ekranında "Unexpected token" görüyordu.
+      let detail = '';
+      try {
+        detail = (await res.json())?.detail ?? '';
+      } catch {
+        detail = '';
+      }
+      // 502/503/504 backend'e hiç ulaşılamadığı demek (ör. Render'ın
+      // uyutulan servisi uyanamadığında Vercel 503 döndürüyor). Google
+      // girişi başarılı olduğu halde kullanıcı giriş sayfasında kalıyor;
+      // sebebin bizim sunucumuz olduğu açıkça yazmalı.
+      if (!detail && res.status >= 500) {
+        detail = `${SERVER_UNREACHABLE_MESSAGE} (HTTP ${res.status})`;
+      }
+      throw new Error(detail || `Giriş başarısız (HTTP ${res.status})`);
+    }
+
+    const data = await res.json();
+    assertSessionGeneration(generation);
+    setSessionAccessToken(data.access_token);
+    setUser(data.user);
   };
 
   const logout = async () => {

@@ -114,9 +114,11 @@ export async function saveScanResult(
 
 // ─── Tekli Test Geçmişi ──────────────────────────────────────────────────────
 
-export async function getEvaluationHistory(): Promise<SingleEvaluationLogItem[]> {
+/** `strategyId` verilirse sunucu yalnızca o stratejinin kayıtlarını döndürür. */
+export async function getEvaluationHistory(strategyId?: string): Promise<SingleEvaluationLogItem[]> {
+  const query = strategyId ? `?strategy_id=${encodeURIComponent(strategyId)}` : '';
   const data = await request<{ evaluations: SingleEvaluationLogItem[]; count: number }>(
-    `${API_BASE}/evaluations`
+    `${API_BASE}/evaluations${query}`
   );
   return data.evaluations;
 }

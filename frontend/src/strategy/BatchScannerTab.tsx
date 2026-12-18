@@ -413,7 +413,7 @@ export default function BatchScannerTab({
     // Tekli test kayıtları yalnızca bilgi amaçlı; alınamazsa sessizce geçilir
     async function loadSingleEvaluations() {
       try {
-        const all = await strategyApi.getEvaluationHistory();
+        const all = await strategyApi.getEvaluationHistory(strategy.id);
         if (isMounted) {
           setSingleEvaluations(
             all

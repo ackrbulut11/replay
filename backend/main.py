@@ -8,7 +8,7 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from app.core.errors import AppHTTPException, app_http_exception_handler
+from app.core.errors import install_error_handlers
 from app.core.config import settings
 from app.core import perf
 from app.core.security import RequestBodyLimitMiddleware, SecurityHeadersMiddleware
@@ -171,9 +171,9 @@ app = FastAPI(
 )
 
 # Standart hata gövdesi ({detail, code, message, source, retryable}); bkz.
-# app/core/errors.py. Düz HTTPException'lar FastAPI'nin varsayılan gövdesiyle
-# dönmeye devam eder.
-app.add_exception_handler(AppHTTPException, app_http_exception_handler)
+# app/core/errors.py. AppHTTPException, düz HTTPException, 422 doğrulama ve
+# yakalanmamış istisnaların hepsi aynı biçimle döner; `detail` korunur.
+install_error_handlers(app)
 
 origins = [
     "http://localhost:5173",

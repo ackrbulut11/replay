@@ -16,18 +16,22 @@ etmek zorunda kalıyordu — ve "aralıkta veri yok" (boş sonuç) ile "sunucu
 okur). ``code`` makine tarafından okunur ve sabittir: arayüz davranışı
 (ör. 404 ``data_range_empty`` → boş durum) metne değil koda bağlanır.
 
-Düz ``HTTPException`` atan uçlar değişmeden çalışır; frontend onlar için
-durum kodundan tahmin yürütür (frontend/src/utils/errors.ts ``toAppError``).
+Düz ``HTTPException``, doğrulama (422) ve yakalanmamış hatalar da
+``install_error_handlers`` ile aynı gövdeyi alır; kod/kaynak durum kodundan
+türetilir (bkz. ``defaults_for_status``).
 """
 
 from __future__ import annotations
 
-from typing import Dict, Literal, Optional
+import logging
+from typing import Any, Dict, Literal, Optional
 
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
 ErrorSource = Literal["data", "strategy", "server", "network"]
+
+logger = logging.getLogger(__name__)
 
 
 class AppHTTPException(HTTPException):
@@ -61,3 +65,122 @@ class AppHTTPException(HTTPException):
 async def app_http_exception_handler(request: Request, exc: AppHTTPException) -> JSONResponse:
     """``AppHTTPException``'ı standart gövdeye çevirir (main.py'de kayıtlı)."""
     return JSONResponse(status_code=exc.status_code, content=exc.body(), headers=exc.headers)
+
+
+# --- Düz HTTPException, doğrulama ve beklenmeyen hatalar için standart gövde ---
+#
+# 56 uç hâlâ düz ``HTTPException`` atıyor ve Pydantic doğrulama hataları
+# (422) ile yakalanmamış istisnalar (düz metin "Internal Server Error")
+# standart alanları hiç taşımıyordu. Arayüz bunlar için durum kodundan tahmin
+# yürütüyordu (frontend ``guessFromStatus``). Aşağıdaki işleyiciler AYNI
+# tahmin tablosunu sunucuda uygular: tek tek her ``raise`` satırını
+# değiştirmeden bütün uçlar ``{code, message, source, retryable}`` taşır.
+# ``detail`` değişmeden kalır (liste/sözlük olsa bile) — eski istemciler onu
+# okumaya devam eder.
+
+_STATUS_DEFAULTS: Dict[int, tuple] = {
+    400: ("bad_request", "strategy", False),
+    401: ("unauthorized", "server", False),
+    403: ("forbidden", "server", False),
+    404: ("not_found", "data", False),
+    405: ("method_not_allowed", "server", False),
+    409: ("conflict", "server", False),
+    413: ("payload_too_large", "strategy", False),
+    422: ("validation_error", "strategy", False),
+    429: ("rate_limited", "server", True),
+    502: ("provider_unavailable", "data", True),
+    503: ("service_unavailable", "server", True),
+    504: ("upstream_timeout", "network", True),
+}
+
+
+def defaults_for_status(status_code: int) -> tuple:
+    """Durum kodu için (code, source, retryable) varsayılanı."""
+    if status_code in _STATUS_DEFAULTS:
+        return _STATUS_DEFAULTS[status_code]
+    if status_code >= 500:
+        return (f"http_{status_code}", "server", True)
+    return (f"http_{status_code}", "server", False)
+
+
+def _message_from_detail(detail: Any) -> str:
+    """``detail`` (metin, {message, errors} sözlüğü ya da liste) → okunur tek satır.
+
+    Strateji kaydında ``detail = {"message": "Strateji geçersiz", "errors":
+    [...]}`` dönüyor; arayüz bunu ham JSON olarak basıyordu. Mesaja hataların
+    kendisi de eklenir ki kullanıcı neyi düzelteceğini görsün.
+    """
+    if isinstance(detail, str):
+        return detail
+    if isinstance(detail, dict):
+        head = str(detail.get("message") or "İstek reddedildi")
+        errors = detail.get("errors")
+        if isinstance(errors, list) and errors:
+            return f"{head}: " + "; ".join(str(e) for e in errors[:5])
+        return head
+    if isinstance(detail, list) and detail:
+        return "; ".join(str(e) for e in detail[:5])
+    return "İstek reddedildi"
+
+
+def _validation_message(errors: list) -> str:
+    parts = []
+    for err in errors[:5]:
+        loc = ".".join(str(x) for x in err.get("loc", ()) if x not in ("body", "query", "path"))
+        msg = err.get("msg", "geçersiz değer")
+        parts.append(f"{loc}: {msg}" if loc else str(msg))
+    return "Geçersiz istek — " + "; ".join(parts) if parts else "Geçersiz istek"
+
+
+async def http_exception_handler(request: Request, exc: Any) -> JSONResponse:
+    """Düz ``HTTPException`` → standart gövde (``detail`` aynen korunur)."""
+    if isinstance(exc, AppHTTPException):
+        return await app_http_exception_handler(request, exc)
+    code, source, retryable = defaults_for_status(exc.status_code)
+    body = {
+        "detail": exc.detail,
+        "code": code,
+        "message": _message_from_detail(exc.detail),
+        "source": source,
+        "retryable": retryable,
+    }
+    return JSONResponse(status_code=exc.status_code, content=body, headers=getattr(exc, "headers", None))
+
+
+async def validation_exception_handler(request: Request, exc: Any) -> JSONResponse:
+    """Pydantic 422 → standart gövde; ``detail`` FastAPI'nin listesi olarak kalır."""
+    from fastapi.encoders import jsonable_encoder
+
+    errors = exc.errors()
+    return JSONResponse(
+        status_code=422,
+        content={
+            "detail": jsonable_encoder(errors),
+            "code": "validation_error",
+            "message": _validation_message(errors),
+            "source": "strategy",
+            "retryable": False,
+        },
+    )
+
+
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Yakalanmamış istisna → 500 + standart gövde (eskiden düz metin)."""
+    logger.exception("Yakalanmamış hata: %s %s", request.method, request.url.path)
+    message = "Sunucuda beklenmeyen bir hata oluştu. Lütfen tekrar deneyin."
+    return JSONResponse(
+        status_code=500,
+        content={"detail": message, "code": "internal_error", "message": message,
+                 "source": "server", "retryable": True},
+    )
+
+
+def install_error_handlers(app: Any) -> None:
+    """Bütün standart hata işleyicilerini uygulamaya kaydeder (main.py)."""
+    from fastapi.exceptions import RequestValidationError
+    from starlette.exceptions import HTTPException as StarletteHTTPException
+
+    app.add_exception_handler(AppHTTPException, app_http_exception_handler)
+    app.add_exception_handler(StarletteHTTPException, http_exception_handler)
+    app.add_exception_handler(RequestValidationError, validation_exception_handler)
+    app.add_exception_handler(Exception, unhandled_exception_handler)

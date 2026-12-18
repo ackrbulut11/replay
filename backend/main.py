@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from app.core.errors import install_error_handlers
+from app.core.responses import SafeJSONResponse
 from app.core.config import settings
 from app.core import perf
 from app.core.security import RequestBodyLimitMiddleware, SecurityHeadersMiddleware
@@ -168,6 +169,9 @@ app = FastAPI(
     version="0.1.0",
     description="Backend services for Replay, Strategy, Scanner and Journal",
     lifespan=lifespan,
+    # NaN/Infinity → null; tek bir tanımsız sayı yanıtı 500'e düşürmesin
+    # (bkz. app/core/responses.py).
+    default_response_class=SafeJSONResponse,
 )
 
 # Standart hata gövdesi ({detail, code, message, source, retryable}); bkz.

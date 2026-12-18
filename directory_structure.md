@@ -148,6 +148,8 @@ TradingResearchPlatform/
 │   │   ├── core/
 │   │   │   ├── config.py
 │   │   │   ├── security.py
+│   │   │   ├── errors.py             # Standart hata gövdesi {code, message, source, retryable} + global işleyiciler
+│   │   │   ├── responses.py          # NaN/Infinity → null yapan varsayılan JSON yanıtı
 │   │   │   └── perf.py               # İstek başına süre ölçümü (dev aracı, üretimde kapalı)
 │   │   │
 │   │   ├── data/

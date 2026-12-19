@@ -6,6 +6,8 @@
 
 🌐 **Canlı Uygulama Adresi:** [https://replay-nine-gold.vercel.app/](https://replay-nine-gold.vercel.app/)
 
+![REPLAY açılış sayfası](docs/screenshots/landing.png)
+
 ---
 
 ## 🎯 Projenin Amacı ve Özellikleri
@@ -21,14 +23,24 @@ REPLAY, finansal piyasalarda (Kripto, BIST, NASDAQ, Forex) teknik analiz ve stra
 - **⚡ Strateji ve Kural Motoru (JSON DSL):**
   - Kod yazmaya gerek kalmadan görsel koşul ve mantık editörü (`AND` / `OR` grupları).
   - İndikatörler (RSI, MACD, Bollinger Bands, Moving Averages vb.), fiyat hareketleri ve mum formasyonları üzerinden alım/satım kuralları oluşturma.
-  - Zaman dilimi (Timeframe) filtreleme ve lookahead bias (gelemeyen gelecek verisinin kullanımı) engelleme mimarisi.
+  - Zaman dilimi (Timeframe) filtreleme ve lookahead bias (gelecek verisinin kullanımı) engelleme mimarisi.
+  - İç içe koşul grupları, aritmetik ifadeler, `rising`/`falling` operatörleri, TP/SL, komisyon ve kayma (slippage) desteği; TP/SL dolumları boşluk (gap) farkındadır.
+  - Hazır, maliyetler sonrası test edilmiş başlangıç stratejileri (şablonlar).
 
 - **📊 İnteraktif Grafik & Teknik Analiz:**
   - Lightweight Charts (TradingView) altyapısı ile yüksek performanslı interaktif mum grafikler.
   - Çizim araçları, cetvel (ruler), dinamik indikatör katmanları ve zaman dilimi değiştirebilme.
 
+- **📝 Manuel Backtest & İşlem Günlüğü (Journal):**
+  - Replay sırasında sanal pozisyon açıp kapatma; performans raporu (Win Rate, Profit Factor, Drawdown vb.).
+  - Manuel oturumu aynı pencerede bir stratejiyle karşılaştırma: iki taraf aynı rapor fonksiyonu, bakiye ve işlem kurallarını paylaşır.
+
+- **🔔 Alarmlar:**
+  - Fiyat ve indikatör alarmları; arka planda periyodik olarak tüm kullanıcılar için değerlendirilir.
+
 - **🔍 Toplu Piyasa Taraması (Scanner) & İzleme Listeleri (Watchlists):**
   - Oluşturulan bir kuralın tüm sembol listelerinde tek tıkla toplu olarak taranması.
+  - Sermaye paylaşımlı portföy sonucu: sembollerin bağımsız toplamı yerine tek hesabın gerçekçi getirisi.
   - BIST, NASDAQ, Kripto ve Forex sembol kategorileri ile özelleştirilebilir kullanıcı izleme listeleri.
 
 - **🔐 Güvenli Kimlik Doğrulama & Yönetici Paneli:**
@@ -50,8 +62,10 @@ REPLAY, finansal piyasalarda (Kripto, BIST, NASDAQ, Forex) teknik analiz ve stra
 - **Framework & Dili:** Python 3.11+ / FastAPI
 - **Veritabanı & ORM:** PostgreSQL / SQLite, SQLAlchemy 2.0, Alembic
 - **Veri İşleme & Önbellekleme:** Pandas, NumPy, PyArrow (3 Katmanlı Parquet veri depolama)
-- **Veri Kaynakları:** Binance API, Yahoo Finance (NASDAQ, BIST, Forex)
+- **Veri Kaynakları:** Binance API, Yahoo Finance (NASDAQ, BIST, Forex); Yahoo erişilemezse Twelve Data yedeği
 - **Görev & Bildirim Zamanlayıcı:** APScheduler
+- **Hata İzleme:** Sentry (isteğe bağlı, DSN verilirse etkinleşir)
+- **Test:** `unittest` (backend), Playwright (frontend)
 - **Dağıtım (Deployment):** Render
 
 ---
@@ -80,6 +94,24 @@ REPLAY, finansal piyasalarda (Kripto, BIST, NASDAQ, Forex) teknik analiz ve stra
                 | (User, Strategy, Scan)  | |  (Binance, Yahoo Fin)   |
                 +-------------------------+ +-------------------------+
 ```
+
+---
+
+## 🚀 Yerel Kurulum
+
+```bash
+# Backend (backend/)
+python -m venv .venv && .venv\Scripts\activate
+pip install -r requirements.txt
+python main.py                  # http://127.0.0.1:8000
+
+# Frontend (frontend/)
+npm install
+npm run dev                     # http://localhost:1420  (/api -> 8000)
+```
+
+Testler: `python -m unittest discover -s tests -t .` (backend), `npm run test:e2e` (frontend).
+Mimari kurallar için [RULES.md](RULES.md), teknik pratikler için [SKILLS.md](SKILLS.md) ve [directory_structure.md](directory_structure.md) dosyalarına bakın.
 
 ---
 
@@ -118,7 +150,7 @@ replay/
 - [x] **Faz 1 — MVP:** İnteraktif mum grafiği, Replay kontrolleri, temel indikatörler, Binance/NASDAQ/BIST veri akışı.
 - [x] **Faz 2 — Strateji Motoru:** JSON tabanlı kural geliştirici, parametre desteği, çoklu timeframe filtreleme, lookahead bias engelleme.
 - [x] **Faz 3 — Scanner & Watchlist & Alarmlar:** Tüm sembollerde toplu strateji taraması, akıllı watchlist, alarm mekanizması.
-- [ ] **Faz 4 — Manuel Backtest & Trade Journal:** Replay sırasında sanal pozisyon açma/kapama, performans raporu (Win Rate, Profit Factor, Drawdown), trade günlüğü.
+- [x] **Faz 4 — Manuel Backtest & Trade Journal:** Replay sırasında sanal pozisyon açma/kapama, performans raporu (Win Rate, Profit Factor, Drawdown), trade günlüğü, manuel–otomatik karşılaştırma.
 - [ ] **Faz 5 — Gelişmiş Analiz:** Parameter Optimizer, Walk-Forward analizi, Monte Carlo simülasyonları.
 - [ ] **Faz 6 — Yapay Zeka Özellikleri:** Doğal dilden JSON stratejiye dönüştürme, AI destekli piyasa ve mum analizi.
 

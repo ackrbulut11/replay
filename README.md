@@ -10,6 +10,22 @@
 
 ---
 
+## 🖼️ Ekran Görüntüleri
+
+**İnteraktif grafik, indikatörler ve izleme listesi**
+
+![Grafik](docs/screenshots/chart.png)
+
+**Market Replay — geçmiş mumlar üzerinde sanal Long/Short işlem**
+
+![Replay](docs/screenshots/replay.png)
+
+**Strateji editörü ve test sonuçları (JSON kural motoru)**
+
+![Strateji](docs/screenshots/strategy.png)
+
+---
+
 ## 🎯 Projenin Amacı ve Özellikleri
 
 REPLAY, finansal piyasalarda (Kripto, BIST, NASDAQ, Forex) teknik analiz ve strateji araştırmaları yapmak isteyen kullanıcılar için tasarlanmış modern bir web platformudur.

@@ -2,7 +2,7 @@
  * Replay sırasında manuel işlem paneli (Faz 4).
  *
  * Replay oynatılırken long/short pozisyon açar, stop-loss / take-profit
- * belirler ve pozisyonu kapatır. Panel başlığından sürüklenerek taşınabilir.
+ * belirler ve pozisyonu kapatır. Grafiğin solundaki replay panelinde durur.
  *
  * Kâr/zarar ve seviye hesabı burada YAPILMAZ: finansal hesap mantığı arayüze
  * yazılmaz (RULES.md "Yasaklar"). Yüzdeyle girilen stop/hedef sunucuya yüzde
@@ -10,13 +10,12 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { TrendingUp, TrendingDown, X, Loader2, AlertTriangle, GripHorizontal } from 'lucide-react';
+import { TrendingUp, TrendingDown, X, Loader2, AlertTriangle } from 'lucide-react';
 
 import { advanceTrade, closeTrade, openTrade } from '../services/journalApi';
 import type { ReplayBarPayload } from '../services/journalApi';
 import { journalStore, useJournalStore } from '../store/journalStore';
 import { replayStore, useReplayStore } from '../store/replayStore';
-import { useDraggablePanel } from '../hooks/useDraggablePanel';
 import { logError, logEvent } from '../services/eventLog';
 import type { TradeSide } from '../types/journal';
 import { errorMessage } from '../utils/errors';
@@ -99,9 +98,6 @@ export default function ReplayTradePanel({
   const [stopLoss, setStopLoss] = useState('');
   const [takeProfit, setTakeProfit] = useState('');
   const [quantity, setQuantity] = useState('1');
-
-  // Sürükleme mantığı geçmiş paneliyle ortak (bkz. useDraggablePanel).
-  const { panelRef, handleDragStart } = useDraggablePanel();
 
   // ─── Veri ───────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -331,104 +327,99 @@ export default function ReplayTradePanel({
   const disabled = busy || !currentPrice;
   const currentPnl = livePnl && livePnl.positionId === positionId ? livePnl : null;
   const levelSuffix = levelMode === 'percent' ? '%' : '';
-  // Alanlar dar tutulur: şerit tek satırda kaldığı sürece mumları örtmez.
-  const inputClass =
-    'w-14 bg-canvas border border-line-strong text-content text-2xs rounded px-1 py-0.5 focus:border-accent-500 outline-none font-mono';
+
+  // Dikey form: etiketler 52px'lik sabit sütunda, alanlar kalan genişlikte.
+  // Böylece tüm alanların sol kenarı aynı çizgide durur.
+  const rowClass = 'grid grid-cols-[52px_minmax(0,1fr)] items-center gap-2';
   const fieldLabel = 'text-2xs text-content-faint';
+  const inputClass =
+    'h-7 w-full min-w-0 bg-canvas border border-line-strong text-content text-2xs text-right rounded-md px-2 focus:border-accent-500 outline-none font-mono';
+  const valueClass = 'text-right text-2xs font-mono tabular-nums truncate';
 
   return (
-    // transform JSX'te verilmez; sürükleme sırasında doğrudan DOM'a yazılır ve
-    // React'in yeniden render'ı bu değeri sıfırlamasın diye burada tutulmaz.
-    //
-    // Dikey panel yerine YATAY şerit: eskiden grafiğin sağında duruyor ve fiyat
-    // cetvelini kapatıyordu; taşındığında da cetvelin bir bölümü kullanılamaz
-    // hâlde kalıyordu. Şerit artık sol altta, cetvelden uzakta durur.
-    <div
-      ref={panelRef}
-      /* Dar ekranda sarmalanır: stop/hedef/miktar alanları + Long/Short
-         düğmeleri tek satırda telefona sığmıyor ve işlem açma düğmeleri
-         ekranın dışında kalıyordu — manuel backtest'in tam da yapılamaz
-         hâle geldiği yer burasıydı. */
-      className="flex max-w-full flex-wrap items-center justify-center gap-1.5 bg-canvas border border-white/[0.1] rounded-lg px-1.5 py-1 shadow-2xl backdrop-blur-md text-content-strong select-none"
-    >
-      {/* Sürükleme tutamacı + anlık fiyat */}
-      <div
-        onMouseDown={handleDragStart}
-        title="Sürükleyerek taşı"
-        className="flex items-center gap-1 pr-1.5 border-r border-line cursor-grab active:cursor-grabbing"
-      >
-        <GripHorizontal className="w-3 h-3 text-content-faint" />
-        <span className="text-2xs font-mono text-content-muted tabular-nums">
-          {formatPrice(currentPrice)}
-        </span>
+    // Grafiğin solundaki replay panelinin alt bölümü (bkz. CandleChart).
+    // Eskiden grafiğin üstünde yüzen, sürüklenebilir yatay bir şeritti ve
+    // mumları örtüyordu; artık kendi sütununda durur, taşınması gerekmez.
+    <div className="flex flex-col gap-1.5 p-2.5">
+      {/* Anlık fiyat */}
+      <div className={rowClass}>
+        <span className={fieldLabel}>Fiyat</span>
+        <span className={`${valueClass} text-xs text-content-strong`}>{formatPrice(currentPrice)}</span>
       </div>
 
       {position ? (
         <>
-          <span className="flex items-center gap-1 text-2xs font-medium">
-            {position.side === 'long' ? (
-              <TrendingUp className="w-3 h-3 text-profit-400" />
-            ) : (
-              <TrendingDown className="w-3 h-3 text-loss-400" />
-            )}
-            <span className={position.side === 'long' ? 'text-profit-400' : 'text-loss-400'}>
-              {position.side === 'long' ? 'LONG' : 'SHORT'}
+          <div className={rowClass}>
+            <span className={fieldLabel}>Pozisyon</span>
+            <span className="flex items-center justify-end gap-1 text-2xs font-medium">
+              {position.side === 'long' ? (
+                <TrendingUp className="w-3 h-3 text-profit-400" />
+              ) : (
+                <TrendingDown className="w-3 h-3 text-loss-400" />
+              )}
+              <span className={position.side === 'long' ? 'text-profit-400' : 'text-loss-400'}>
+                {position.side === 'long' ? 'LONG' : 'SHORT'}
+              </span>
+              <span className="text-content-faint font-mono">x{position.quantity ?? 1}</span>
             </span>
-            <span className="text-content-faint font-mono text-2xs">x{position.quantity ?? 1}</span>
-          </span>
+          </div>
 
-          <span className="flex items-center gap-1.5 text-2xs font-mono text-content-faint tabular-nums">
-            <span title="Giriş fiyatı">
-              G <span className="text-content">{formatPrice(position.entry_price)}</span>
-            </span>
-            <span title="Stop seviyesi">
-              S <span className="text-loss-400/90">{formatPrice(position.stop_loss)}</span>
-            </span>
-            <span title="Hedef seviyesi">
-              H <span className="text-profit-400/90">{formatPrice(position.take_profit)}</span>
-            </span>
-          </span>
+          <div className={rowClass}>
+            <span className={fieldLabel}>Giriş</span>
+            <span className={`${valueClass} text-content`}>{formatPrice(position.entry_price)}</span>
+          </div>
+          <div className={rowClass}>
+            <span className={fieldLabel}>Stop</span>
+            <span className={`${valueClass} text-loss-400/90`}>{formatPrice(position.stop_loss)}</span>
+          </div>
+          <div className={rowClass}>
+            <span className={fieldLabel}>Hedef</span>
+            <span className={`${valueClass} text-profit-400/90`}>{formatPrice(position.take_profit)}</span>
+          </div>
 
           {/* Anlık K/Z: girişten sonraki ilk mum geçene kadar "—". */}
-          <span
-            title={
-              currentPnl
-                ? `Son mum kapanışına (${formatPrice(currentPnl.mark)}) göre gerçekleşmemiş kâr/zarar`
-                : 'Kâr/zarar girişten sonraki ilk mumda görünür'
-            }
-            className={`text-2xs font-mono font-semibold tabular-nums ${
-              !currentPnl
-                ? 'text-content-faint'
-                : currentPnl.percent >= 0
-                  ? 'text-profit-400'
-                  : 'text-loss-400'
-            }`}
-          >
-            {currentPnl ? formatPercent(currentPnl.percent, { signed: true }) : '—'}
-          </span>
+          <div className={rowClass}>
+            <span className={fieldLabel}>K/Z</span>
+            <span
+              title={
+                currentPnl
+                  ? `Son mum kapanışına (${formatPrice(currentPnl.mark)}) göre gerçekleşmemiş kâr/zarar`
+                  : 'Kâr/zarar girişten sonraki ilk mumda görünür'
+              }
+              className={`${valueClass} font-semibold ${
+                !currentPnl
+                  ? 'text-content-faint'
+                  : currentPnl.percent >= 0
+                    ? 'text-profit-400'
+                    : 'text-loss-400'
+              }`}
+            >
+              {currentPnl ? formatPercent(currentPnl.percent, { signed: true }) : '—'}
+            </span>
+          </div>
 
           <button
             type="button"
             onClick={handleClose}
             disabled={disabled}
             title="Pozisyonu kapat (K)"
-            className="flex items-center gap-1 px-2 py-1 touch:px-3 touch:py-2 text-2xs font-medium rounded bg-ink-50 text-ink-950 hover:bg-ink-100 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer"
+            className="mt-0.5 flex h-8 items-center justify-center gap-1 text-xs font-medium rounded-md bg-ink-50 text-ink-950 hover:bg-ink-100 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer"
           >
-            {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <X className="w-3 h-3" />}
+            {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <X className="w-3.5 h-3.5" />}
             Kapat
           </button>
         </>
       ) : (
         <>
           {/* Seviye birimi: mutlak fiyat mı, yüzde mi */}
-          <div className="flex items-center gap-0.5 bg-white/[0.03] border border-line rounded p-0.5">
+          <div className="grid h-7 grid-cols-2 gap-0.5 bg-white/[0.03] border border-line rounded-md p-0.5">
             {(['price', 'percent'] as const).map((mode) => (
               <button
                 key={mode}
                 type="button"
                 onClick={() => setLevelMode(mode)}
                 title={mode === 'price' ? 'Seviyeleri fiyat olarak gir' : 'Seviyeleri yüzde olarak gir'}
-                className={`px-1.5 py-0.5 text-2xs font-medium rounded transition-colors cursor-pointer ${
+                className={`text-2xs font-medium rounded transition-colors cursor-pointer ${
                   levelMode === mode
                     ? 'bg-accent-500/20 text-accent-300'
                     : 'text-content-faint hover:text-content'
@@ -439,7 +430,7 @@ export default function ReplayTradePanel({
             ))}
           </div>
 
-          <label className="flex items-center gap-1">
+          <label className={rowClass}>
             <span className={fieldLabel}>Stop{levelSuffix}</span>
             <input
               type="number"
@@ -452,7 +443,7 @@ export default function ReplayTradePanel({
             />
           </label>
 
-          <label className="flex items-center gap-1">
+          <label className={rowClass}>
             <span className={fieldLabel}>Hedef{levelSuffix}</span>
             <input
               type="number"
@@ -465,7 +456,7 @@ export default function ReplayTradePanel({
             />
           </label>
 
-          <label className="flex items-center gap-1">
+          <label className={rowClass}>
             <span className={fieldLabel}>Miktar</span>
             <input
               type="number"
@@ -477,40 +468,40 @@ export default function ReplayTradePanel({
             />
           </label>
 
-          <button
-            type="button"
-            onClick={() => handleOpen('long')}
-            disabled={disabled}
-            title="Long pozisyon aç (L)"
-            className="flex items-center gap-0.5 px-2 py-1 touch:px-3 touch:py-2 text-2xs font-medium rounded bg-profit-500/15 text-profit-400 border border-profit-500/40 hover:bg-profit-500/25 disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer"
-          >
-            <TrendingUp className="w-3 h-3" />
-            Long
-          </button>
-          <button
-            type="button"
-            onClick={() => handleOpen('short')}
-            disabled={disabled}
-            title="Short pozisyon aç (S)"
-            className="flex items-center gap-0.5 px-2 py-1 touch:px-3 touch:py-2 text-2xs font-medium rounded bg-loss-500/15 text-loss-400 border border-loss-500/40 hover:bg-loss-500/25 disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer"
-          >
-            <TrendingDown className="w-3 h-3" />
-            Short
-          </button>
+          <div className="mt-0.5 grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => handleOpen('long')}
+              disabled={disabled}
+              title="Long pozisyon aç (L)"
+              className="flex h-8 items-center justify-center gap-1 text-xs font-medium rounded-md bg-profit-500/15 text-profit-400 border border-profit-500/40 hover:bg-profit-500/25 disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer"
+            >
+              <TrendingUp className="w-3.5 h-3.5" />
+              Long
+            </button>
+            <button
+              type="button"
+              onClick={() => handleOpen('short')}
+              disabled={disabled}
+              title="Short pozisyon aç (S)"
+              className="flex h-8 items-center justify-center gap-1 text-xs font-medium rounded-md bg-loss-500/15 text-loss-400 border border-loss-500/40 hover:bg-loss-500/25 disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer"
+            >
+              <TrendingDown className="w-3.5 h-3.5" />
+              Short
+            </button>
+          </div>
         </>
       )}
 
       {/* "Son işlem" özeti buradan kaldırıldı: aynı bilgi artık geçmiş
-          panelinde, tüm işlemlerle birlikte ve tarihleriyle duruyor
+          şeridinde, tüm işlemlerle birlikte ve tarihleriyle duruyor
           (bkz. ReplayHistoryPanel). */}
 
       {error && (
-        <span className="flex items-center gap-1 pl-1.5 border-l border-line text-2xs text-loss-400 max-w-[220px]">
-          <AlertTriangle className="w-3 h-3 flex-shrink-0" />
-          <span className="truncate" title={error}>
-            {error}
-          </span>
-        </span>
+        <div className="flex items-start gap-1 rounded-md border border-loss-500/30 bg-loss-500/10 px-2 py-1 text-2xs text-loss-400">
+          <AlertTriangle className="w-3 h-3 flex-shrink-0 mt-px" />
+          <span>{error}</span>
+        </div>
       )}
     </div>
   );

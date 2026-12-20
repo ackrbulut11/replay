@@ -17,7 +17,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
-  GripHorizontal,
   History,
   Loader2,
   Save,
@@ -28,7 +27,6 @@ import {
 import { getPerformance, saveSession } from '../services/journalApi';
 import { journalStore, useJournalStore } from '../store/journalStore';
 import { useReplayStore } from '../store/replayStore';
-import { useDraggablePanel } from '../hooks/useDraggablePanel';
 import { logError, logEvent } from '../services/eventLog';
 import type { JournalTrade, PerformanceReport } from '../types/journal';
 import { errorMessage } from '../utils/errors';
@@ -94,8 +92,6 @@ export default function ReplayHistoryPanel({ symbol }: ReplayHistoryPanelProps) 
   const [isOpen, setIsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const { panelRef, handleDragStart } = useDraggablePanel();
 
   // Toplam durum sunucudan gelir; ağırlıklı getiri burada HESAPLANMAZ
   // (RULES.md "Yasaklar"). İşlem listesi her değiştiğinde tazelenir.
@@ -205,22 +201,12 @@ export default function ReplayHistoryPanel({ symbol }: ReplayHistoryPanelProps) 
   };
 
   return (
-    // transform JSX'te verilmez; sürükleme sırasında doğrudan DOM'a yazılır
-    // (bkz. useDraggablePanel).
-    <div
-      ref={panelRef}
-      className="w-[420px] max-w-full bg-canvas border border-white/[0.1] rounded-lg shadow-2xl backdrop-blur-md text-content-strong select-none overflow-hidden"
-    >
-      {/* Başlık: tutamaçtan sürüklenir, gerisine tıklanınca açılır/kapanır. */}
-      <div className="flex items-center gap-1.5 px-2 py-1">
-        <span
-          onMouseDown={handleDragStart}
-          title="Sürükleyerek taşı"
-          className="flex items-center cursor-grab active:cursor-grabbing -ml-0.5 pr-0.5"
-        >
-          <GripHorizontal className="w-3 h-3 text-content-faint" />
-        </span>
-
+    // Grafiğin üstünde tam genişlikte yatay şerit (bkz. CandleChart'taki replay
+    // düzeni). Açıldığında akış içinde büyür ve grafiği aşağı iter — grafiğin
+    // üstüne binmez. Eskiden sürüklenebilir yüzen bir kutuydu.
+    <div className="w-full bg-canvas border border-line rounded-xl shadow-2xl text-content-strong select-none overflow-hidden">
+      {/* Başlık: tıklanınca açılır/kapanır. */}
+      <div className="flex h-9 items-center px-3">
         <button
           type="button"
           onClick={() => setIsOpen((v) => !v)}

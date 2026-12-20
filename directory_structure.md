@@ -100,7 +100,6 @@ TradingResearchPlatform/
 │   │   │   └── chartSettingsStore.ts
 │   │   │
 │   │   ├── hooks/
-│   │   │   ├── useDraggablePanel.ts   # yüzen panelleri sürüklenebilir yapar
 │   │   │   ├── usePanelResize.ts      # sağ yan panelin genişlik tutamacı
 │   │   │   ├── useVisibleInterval.ts  # yalnızca sekme görünürken periyodik iş
 │   │   │   └── useDelayedFlag.ts      # yükleme göstergesini gecikmeli göster, en az bir süre tut

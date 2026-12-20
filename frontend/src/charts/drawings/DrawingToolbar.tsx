@@ -60,7 +60,7 @@ function FibIcon({ extension = false }: { extension?: boolean }) {
 interface DrawingToolbarProps {
   activeTool: DrawingTool;
   snapEnabled: boolean;
-  hasDrawings: boolean;
+  drawingCount: number;
   onChangeTool: (tool: DrawingTool) => void;
   onToggleSnap: () => void;
   onClearAll: () => void;
@@ -90,7 +90,7 @@ const tools: { tool: DrawingTool; icon: React.ReactNode; label: string }[] = [
  * silgi düğmesinin altında açılan küçük popover. Araç şeridi yatay kaydırılabilir
  * (overflow) olduğundan popover portal + fixed konumla şeridin dışında çizilir.
  */
-function ClearAllButton({ onConfirm }: { onConfirm: () => void }) {
+function ClearAllButton({ count, onConfirm }: { count: number; onConfirm: () => void }) {
   const btnRef = useRef<HTMLButtonElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; right: number } | null>(null);
@@ -148,7 +148,7 @@ function ClearAllButton({ onConfirm }: { onConfirm: () => void }) {
         >
           <div className="absolute -top-1.5 right-4 h-2.5 w-2.5 rotate-45 border-l border-t border-line bg-canvas" />
           <div className="text-sm font-medium text-content-strong">Tüm çizimler silinsin mi?</div>
-          <div className="mt-0.5 text-xs text-content-muted">Bu işlem geri alınamaz.</div>
+          <div className="mt-0.5 text-xs text-content-muted">{count} çizim · geri alınamaz</div>
           <div className="mt-3 flex gap-2">
             <button
               autoFocus
@@ -174,7 +174,7 @@ function ClearAllButton({ onConfirm }: { onConfirm: () => void }) {
 export default function DrawingToolbar({
   activeTool,
   snapEnabled,
-  hasDrawings,
+  drawingCount,
   onChangeTool,
   onToggleSnap,
   onClearAll,
@@ -215,10 +215,10 @@ export default function DrawingToolbar({
           <Magnet className="w-4 h-4" />
         </button>
 
-        {hasDrawings && (
+        {drawingCount > 0 && (
           <>
             <div className="w-px h-5 bg-white/[0.06] mx-0.5" />
-            <ClearAllButton onConfirm={onClearAll} />
+            <ClearAllButton count={drawingCount} onConfirm={onClearAll} />
           </>
         )}
       </div>

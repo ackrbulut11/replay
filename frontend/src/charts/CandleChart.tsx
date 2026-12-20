@@ -1187,7 +1187,7 @@ export default function CandleChart({
   }, [cancelDrawing, abortFreehand]);
 
   const clearAll = useCallback(() => {
-    if (!window.confirm('Tüm çizimler silinecek. Emin misiniz?')) return;
+    // Onay, DrawingToolbar'daki popover'da alınır.
     tempTimersRef.current.forEach(clearTimeout);
     tempTimersRef.current.clear();
     drawingsRef.current = [];

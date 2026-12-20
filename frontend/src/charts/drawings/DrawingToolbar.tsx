@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   MousePointer2,
   TrendingUp,
@@ -84,6 +85,92 @@ const tools: { tool: DrawingTool; icon: React.ReactNode; label: string }[] = [
   { tool: 'fibExtension', icon: <FibIcon extension />, label: 'Fibonacci Uzantı (Extension)' },
 ];
 
+/**
+ * Tüm çizimleri silme onayı: tarayıcının window.confirm penceresi yerine
+ * silgi düğmesinin altında açılan küçük popover. Araç şeridi yatay kaydırılabilir
+ * (overflow) olduğundan popover portal + fixed konumla şeridin dışında çizilir.
+ */
+function ClearAllButton({ onConfirm }: { onConfirm: () => void }) {
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ top: number; right: number } | null>(null);
+
+  const close = useCallback(() => setPos(null), []);
+
+  const toggle = () => {
+    if (pos) return close();
+    const r = btnRef.current?.getBoundingClientRect();
+    if (!r) return;
+    setPos({ top: r.bottom + 10, right: Math.max(8, window.innerWidth - r.right - 4) });
+  };
+
+  useEffect(() => {
+    if (!pos) return;
+    const onDown = (e: MouseEvent | TouchEvent) => {
+      const t = e.target as Node;
+      if (popRef.current?.contains(t) || btnRef.current?.contains(t)) return;
+      close();
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('touchstart', onDown);
+    document.addEventListener('keydown', onKey);
+    window.addEventListener('resize', close);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('touchstart', onDown);
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', close);
+    };
+  }, [pos, close]);
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        onClick={toggle}
+        title="Tüm çizimleri sil"
+        aria-haspopup="dialog"
+        aria-expanded={!!pos}
+        className={`p-1.5 rounded-md text-loss-400 hover:text-loss-300 hover:bg-loss-500/10 transition-colors border ${
+          pos ? 'border-loss-500/60 bg-loss-500/10' : 'border-transparent'
+        }`}
+      >
+        <Eraser className="w-4 h-4" />
+      </button>
+      {pos && createPortal(
+        <div
+          ref={popRef}
+          role="alertdialog"
+          aria-label="Tüm çizimleri sil"
+          style={{ position: 'fixed', top: pos.top, right: pos.right, zIndex: 1000 }}
+          className="w-64 rounded-xl border border-line bg-canvas p-3.5 shadow-2xl"
+        >
+          <div className="absolute -top-1.5 right-4 h-2.5 w-2.5 rotate-45 border-l border-t border-line bg-canvas" />
+          <div className="text-sm font-medium text-content-strong">Tüm çizimler silinsin mi?</div>
+          <div className="mt-0.5 text-xs text-content-muted">Bu işlem geri alınamaz.</div>
+          <div className="mt-3 flex gap-2">
+            <button
+              autoFocus
+              onClick={close}
+              className="flex-1 rounded-lg border border-line px-3 py-1.5 text-xs text-content hover:bg-white/[0.04] transition-colors"
+            >
+              Vazgeç
+            </button>
+            <button
+              onClick={() => { close(); onConfirm(); }}
+              className="flex-1 rounded-lg bg-loss-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-loss-400 transition-colors"
+            >
+              Sil
+            </button>
+          </div>
+        </div>,
+        document.body,
+      )}
+    </>
+  );
+}
+
 export default function DrawingToolbar({
   activeTool,
   snapEnabled,
@@ -131,13 +218,7 @@ export default function DrawingToolbar({
         {hasDrawings && (
           <>
             <div className="w-px h-5 bg-white/[0.06] mx-0.5" />
-            <button
-              onClick={onClearAll}
-              title="Clear all drawings"
-              className="p-1.5 rounded-md text-loss-400 hover:text-loss-300 hover:bg-loss-500/10 transition-colors border border-transparent"
-            >
-              <Eraser className="w-4 h-4" />
-            </button>
+            <ClearAllButton onConfirm={onClearAll} />
           </>
         )}
       </div>

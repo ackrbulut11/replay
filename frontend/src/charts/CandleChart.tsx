@@ -3363,7 +3363,7 @@ export default function CandleChart({
         <DrawingToolbar
           activeTool={activeTool}
           snapEnabled={snapEnabled}
-          drawingCount={drawingsRef.current.length}
+          drawingCount={drawingsRef.current.filter(d => d.tool !== 'ruler').length}
           onChangeTool={changeTool}
           onToggleSnap={toggleSnap}
           onClearAll={clearAll}

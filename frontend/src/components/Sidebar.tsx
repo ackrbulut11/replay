@@ -3,8 +3,12 @@ import type { LucideIcon } from 'lucide-react';
 // Logo en fazla 36 px gösteriliyor; 1024 px'lik orijinal (324 KB) yerine
 // retina için 4 kat büyüklükte küçük kopya (orijinal assets/logo.jpg'de duruyor).
 import logoImg from '../assets/logo-144.jpg';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { GUEST_LOCKED_TABS } from './guest/guestAccess';
 import {
+  Lock,
+  LogIn,
   LineChart,
   SlidersHorizontal,
   PlayCircle,
@@ -25,7 +29,9 @@ interface SidebarProps {
 }
 
 export default function Sidebar({ activeTab, onSelectTab }: SidebarProps) {
-  const { logout, user } = useAuth();
+  const { logout, user, isGuest } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
 
   /**
    * Rayın etiketli hâli.
@@ -143,7 +149,9 @@ export default function Sidebar({ activeTab, onSelectTab }: SidebarProps) {
                     <button
                       onClick={() => handleSelect(item.id)}
                       aria-current={isActive ? 'page' : undefined}
-                      aria-label={item.label}
+                      aria-label={
+                        isGuest && GUEST_LOCKED_TABS.has(item.id) ? `${item.label} (giriş gerekli)` : item.label
+                      }
                       className={`relative flex items-center rounded-md transition-colors ease-out ${
                         isExpanded
                           ? 'h-10 w-full gap-2.5 px-2.5 text-sm'
@@ -156,6 +164,19 @@ export default function Sidebar({ activeTab, onSelectTab }: SidebarProps) {
                     >
                       <Icon className="h-4 w-4 shrink-0" strokeWidth={1.75} />
                       {isExpanded && <span className="truncate">{item.label}</span>}
+                      {/* Misafirde kilitli sekme. Gizlenmez — ne olduğu
+                          görülsün; açılınca giriş ekranı gelir. */}
+                      {isGuest && GUEST_LOCKED_TABS.has(item.id) && (
+                        <Lock
+                          aria-hidden
+                          strokeWidth={2}
+                          className={
+                            isExpanded
+                              ? 'ml-auto h-3 w-3 shrink-0 text-content-faint'
+                              : 'absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-surface text-content-faint'
+                          }
+                        />
+                      )}
                     </button>
 
                     {/* Ray ikon-only; etiket yalnızca hover'da görünür. Bu yüzden
@@ -185,6 +206,33 @@ export default function Sidebar({ activeTab, onSelectTab }: SidebarProps) {
               yeşil bir noktaydı, hiçbir şeyi ölçmüyordu ve her koşulda "çevrimiçi"
               diyordu. Gerçek bir sağlık sinyali bağlanana kadar yokluğu, yanlış
               olmasından iyi. */}
+          {isGuest ? (
+          <div className={`group relative flex w-full ${isExpanded ? 'px-2' : 'justify-center'}`}>
+            {/* Misafirin çıkacağı bir oturumu yok; alttaki tek eylem giriş.
+                Vurgu rengi bilerek: ray boyunca misafire tek davet budur. */}
+            <button
+              onClick={() => {
+                setIsExpanded(false);
+                navigate('/login', { state: { from: location.pathname } });
+              }}
+              aria-label="Giriş yap"
+              className={`flex items-center rounded-md text-accent-300 transition-colors ease-out hover:bg-accent-950 hover:text-accent-200 ${
+                isExpanded ? 'h-10 w-full gap-2.5 px-2.5 text-sm' : 'h-8 w-8 justify-center touch:h-10 touch:w-10'
+              }`}
+            >
+              <LogIn className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+              {isExpanded && <span>Giriş yap</span>}
+            </button>
+            {!isExpanded && (
+              <span
+                role="tooltip"
+                className="pointer-events-none absolute left-full top-1/2 z-50 ml-2.5 -translate-y-1/2 whitespace-nowrap rounded-md border border-line bg-surface-overlay px-2.5 py-1 text-2xs text-content opacity-0 shadow-md transition-opacity ease-out group-hover:opacity-100"
+              >
+                Giriş yap · misafir modundasın
+              </span>
+            )}
+          </div>
+          ) : (
           <div className={`group relative flex w-full ${isExpanded ? 'px-2' : 'justify-center'}`}>
             <button
               onClick={() => logout()}
@@ -205,6 +253,7 @@ export default function Sidebar({ activeTab, onSelectTab }: SidebarProps) {
               </span>
             )}
           </div>
+          )}
         </div>
       </aside>
     </>

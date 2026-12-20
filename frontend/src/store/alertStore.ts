@@ -1,6 +1,7 @@
-import { getSessionGeneration, SessionChangedError } from '../auth/authSession';
+import { getSessionGeneration, isGuestSession, SessionChangedError } from '../auth/authSession';
 import { useState, useEffect } from 'react';
-import { apiRequest } from '../services/api';
+import { apiRequest, GuestRestrictedError } from '../services/api';
+import { guestPromptStore } from './guestPromptStore';
 import { errorMessage } from '../utils/errors';
 
 export interface AlertItem {
@@ -141,6 +142,11 @@ export const alertStore = {
   },
 
   openCreateModal: (symbol: string = 'BTCUSDT', provider: string = 'binance', currentPrice?: number) => {
+    // Misafir formu doldurup sonunda reddedilmesin: baştan söylenir.
+    if (isGuestSession()) {
+      guestPromptStore.open('alerts');
+      return;
+    }
     alertStore.setState(() => ({
       isCreateModalOpen: true,
       modalSymbol: symbol,
@@ -163,6 +169,8 @@ export const alertStore = {
   },
 
   fetchAlerts: async (symbol?: string) => {
+    // Misafirin alarmı yok; panel kilitli görünümü gösterir.
+    if (isGuestSession()) return;
     alertStore.setState(() => ({ loading: true, error: null }));
     try {
       const url = symbol ? `/api/alerts?symbol=${encodeURIComponent(symbol)}` : '/api/alerts';
@@ -213,6 +221,11 @@ export const alertStore = {
     threshold_value: number;
     note?: string;
   }) => {
+    if (isGuestSession()) {
+      guestPromptStore.open('alerts');
+      alertStore.setState(() => ({ isCreateModalOpen: false }));
+      throw new GuestRestrictedError();
+    }
     try {
       const res = await apiRequest<{ message: string; alert: AlertItem }>('/api/alerts', {
         method: 'POST',
@@ -275,6 +288,7 @@ export const alertStore = {
    * tipleri hiç tetiklenmiyordu.
    */
   checkAlerts: async (symbol: string, provider: string) => {
+    if (isGuestSession()) return;
     const generation = getSessionGeneration();
     // Önceki kontrol hâlâ sürüyorsa bu turu atla; sonuç zaten birazdan gelecek.
     if (alertCheckInFlight) return;

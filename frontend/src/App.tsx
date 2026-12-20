@@ -28,6 +28,11 @@ import {
 } from './utils/candleCache';
 import { getCandleCache } from './utils/candleCacheIdb';
 import { DEFAULT_PREFETCH, planFavoritePrefetch, runFavoritePrefetch } from './utils/favoritePrefetch';
+import GuestLimitBar from './components/guest/GuestLimitBar';
+import { GUEST_LOCKED_TABS, type LockedFeature } from './components/guest/guestAccess';
+
+// Kilitli ekran yalnızca misafirin bir sekmeyi açtığı anda gerekir.
+const GuestLockedScreen = lazy(() => import('./components/guest/GuestLockedScreen'));
 
 const CandleChart = lazy(() => import('./charts/CandleChart'));
 const StrategyPage = lazy(() => import('./pages/StrategyPage'));
@@ -133,7 +138,7 @@ function formatBarTime(timeSec: number, timeframe: string): string {
 }
 
 function MainApp() {
-  const { isAuthenticated, user } = useAuth();
+  const { isAuthenticated, isGuest, user } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -213,6 +218,11 @@ function MainApp() {
   // İzleme listesi kullanıcıya bağlı olarak sunucuda tutuluyor; giriş
   // yapıldığında sunucudaki kopyayı yükle. Kullanıcı değişince tekrar çalışır.
   useEffect(() => {
+    // Misafirin sunucuda kaydı yok: favoriler yerelde, ayarlar varsayılan.
+    if (isGuest) {
+      watchlistStore.enterGuestMode();
+      return;
+    }
     if (isAuthenticated && user?.id) {
       watchlistStore.syncFromServer();
       // Tekli test geçmişi de kullanıcıya bağlı olarak sunucuda tutuluyor.
@@ -220,7 +230,19 @@ function MainApp() {
       // RSI ayarları ve çizim araçlarının varsayılan stilleri de kullanıcıya bağlı.
       chartSettingsStore.syncFromServer();
     }
-  }, [isAuthenticated, user?.id]);
+  }, [isAuthenticated, isGuest, user?.id]);
+
+  // Misafirin zaman dilimi sınırı (1h/4h/1d) CandleChart'ın seçicisinde
+  // uygulanır: state her açılışta '1d' başlar ve dilimi değiştiren diğer tek
+  // yer (Strateji ekranı) misafire kapalı.
+  //
+  // useMemo bilerek: `Set.has(activeTab)` düz yazıldığında React Compiler
+  // çağrının `activeTab`'ı değiştirebileceğini varsayıyor ve ondan türeyen
+  // bütün useCallback'lerin memoization'ını bırakıyordu (lint hatası).
+  const isLockedForGuest = useMemo(
+    () => isGuest && GUEST_LOCKED_TABS.has(activeTab),
+    [isGuest, activeTab]
+  );
 
   // Admin sekmesinde yetkisi olmayan bir hesaba geçilirse (ör. çıkış yapıp
   // başka hesapla girince) kullanıcıyı boş bir hata ekranında bırakma.
@@ -232,12 +254,12 @@ function MainApp() {
 
   // Replay sekmesine geçildiğinde Replay modunu aktif et, Grafik Analiz sekmesine dönüldüğünde ise Replay modunu otomatik kapat
   useEffect(() => {
-    if (activeTab === 'replay') {
+    if (activeTab === 'replay' && !isGuest) {
       replayStore.setState({ isReplayActive: true });
     } else if (activeTab === 'chart') {
       replayStore.reset();
     }
-  }, [activeTab]);
+  }, [activeTab, isGuest]);
 
   const handleEnableIndicators = useCallback((keys: (keyof IndicatorsState)[]) => {
     const next = { ...DEFAULT_ACTIVE_INDICATORS };
@@ -885,7 +907,10 @@ function MainApp() {
 
   return (
     <DashboardLayout activeTab={activeTab} onSelectTab={handleSelectTab}>
-      {activeTab === 'admin' ? (
+      {isGuest && <GuestLimitBar />}
+      {isLockedForGuest && activeTab !== 'admin' ? (
+        <GuestLockedScreen feature={activeTab as LockedFeature} />
+      ) : activeTab === 'admin' ? (
         <ErrorBoundary fallbackTitle="Admin Paneli Hatası">
           <AdminPage />
         </ErrorBoundary>

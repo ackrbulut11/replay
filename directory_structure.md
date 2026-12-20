@@ -35,6 +35,10 @@ TradingResearchPlatform/
 │   │   │   │   ├── WatchlistPanel.tsx
 │   │   │   │   ├── WatchlistContextMenu.tsx   # Sembol sağ tık menüsü
 │   │   │   │   └── RightActionBar.tsx
+│   │   │   ├── guest/                # Misafir oturumu: kilitli sekme ekranı, sınır şeridi
+│   │   │   │   ├── guestAccess.ts    # Misafir sınırları ve kilitli bölüm metinleri
+│   │   │   │   ├── GuestLockedScreen.tsx
+│   │   │   │   └── GuestLimitBar.tsx
 │   │   │   ├── Sidebar.tsx
 │   │   │   ├── SymbolSearchModal.tsx
 │   │   │   ├── ReplayPreview.tsx

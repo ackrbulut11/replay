@@ -2,7 +2,9 @@ import { getSessionGeneration, SessionChangedError } from '../auth/authSession';
 import { useState, useEffect } from 'react';
 import { apiRequest } from '../services/api';
 import { getQuotes } from '../services/marketApi';
-import { hasAccessToken } from '../auth/authSession';
+import { GUEST_SESSION_KEY, hasAccessToken, isGuestSession } from '../auth/authSession';
+import { guestPromptStore } from './guestPromptStore';
+import { GUEST_MAX_WATCHLIST } from '../components/guest/guestAccess';
 
 export type FlagColor = 'red' | 'blue' | 'green' | 'yellow' | 'purple' | 'cyan' | 'pink';
 
@@ -127,6 +129,89 @@ const DEFAULT_LISTS: WatchlistGroup[] = [
 ];
 
 const LOCAL_STORAGE_KEY = 'replay_watchlists_v2';
+
+// ─── Misafir modu ──────────────────────────────────────────────────────────
+//
+// Misafirin favorileri sunucuya hiç gitmez; yalnızca bu anahtarda, en fazla
+// GUEST_MAX_WATCHLIST sembol olarak tutulur (sunucu da fiyat isteğini bu
+// sayıyla sınırlıyor). Google ile giriş yapıldığında `syncFromServer` bu
+// sembolleri hesabın Favoriler listesine ekler ve anahtarı siler.
+const GUEST_STORAGE_KEY = 'replay_guest_watchlist';
+
+const GUEST_DEFAULT_ITEMS: WatchlistItem[] = [
+  { id: 'binance:BTCUSDT', kind: 'symbol', symbol: 'BTCUSDT', provider: 'binance', name: 'Bitcoin / Tether', exchange: 'BINANCE', flagColor: 'yellow' },
+  { id: 'nasdaq:AAPL', kind: 'symbol', symbol: 'AAPL', provider: 'nasdaq', name: 'Apple Inc.', exchange: 'NASDAQ', flagColor: 'blue' },
+  { id: 'bist:THYAO', kind: 'symbol', symbol: 'THYAO', provider: 'bist', name: 'Türk Hava Yolları A.O.', exchange: 'BIST', flagColor: 'red' },
+];
+
+let guestMode = false;
+
+function hasStoredGuestSession(): boolean {
+  try {
+    return localStorage.getItem(GUEST_SESSION_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+function readGuestItems(): WatchlistItem[] | null {
+  try {
+    const raw = localStorage.getItem(GUEST_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    return (parsed as WatchlistItem[])
+      .filter((i) => i && typeof i.id === 'string' && !isSection(i))
+      .slice(0, GUEST_MAX_WATCHLIST);
+  } catch {
+    return null;
+  }
+}
+
+function favoriSymbolCount(lists: WatchlistGroup[]): number {
+  const fav = lists.find((g) => g.id === 'favoriler');
+  return fav ? fav.items.filter((i) => !isSection(i)).length : 0;
+}
+
+/**
+ * Misafirken eklenen favorileri, giriş yapılan hesabın Favoriler listesine
+ * ekler (zaten olanlar atlanır) ve misafir listesini siler.
+ *
+ * Misafir listeye hiç dokunmadıysa (hâlâ üç varsayılan sembol) hiçbir şey
+ * taşınmaz: hesap, kullanıcının seçmediği sembollerle dolmasın.
+ */
+function carryOverGuestFavorites() {
+  const items = readGuestItems();
+  try {
+    localStorage.removeItem(GUEST_STORAGE_KEY);
+  } catch {
+    // yok say
+  }
+  if (!items || items.length === 0) return;
+
+  const defaultIds = GUEST_DEFAULT_ITEMS.map((i) => i.id).sort().join(',');
+  if (items.map((i) => i.id).sort().join(',') === defaultIds) return;
+
+  const fav = currentState.lists.find((g) => g.id === 'favoriler');
+  if (!fav) return;
+  const existing = new Set(fav.items.map((i) => i.id));
+  const additions = items.filter((i) => !existing.has(i.id));
+  if (additions.length === 0) return;
+
+  applyState({
+    lists: sanitizeLists(
+      currentState.lists.map((g) => (g.id === 'favoriler' ? { ...g, items: [...g.items, ...additions] } : g))
+    ),
+  });
+}
+
+/** Misafir sınırına takıldıysa uyarıyı açar ve true döner. */
+function guestLimitReached(): boolean {
+  if (!guestMode) return false;
+  if (favoriSymbolCount(currentState.lists) < GUEST_MAX_WATCHLIST) return false;
+  guestPromptStore.open('watchlist');
+  return true;
+}
 const DEFAULT_PANEL_WIDTH = 288;
 
 /** Genişlik sınırları: sürükleme tutamacı (bkz. usePanelResize) da bunları kullanır. */
@@ -186,6 +271,21 @@ function prefersPanelClosed(): boolean {
 function loadInitialState(): WatchlistState {
   const startClosed = prefersPanelClosed();
 
+  // Kayıtlı bir misafir oturumu varsa doğrudan misafir listesiyle başla.
+  // Yoksa panel ilk boyamada kullanıcının 6 sembollük varsayılanını çiziyor,
+  // fiyat isteği de misafir sınırına (3) takılıp 403 alıyordu.
+  if (hasStoredGuestSession()) {
+    guestMode = true;
+    return {
+      isOpen: !startClosed,
+      panelWidth: DEFAULT_PANEL_WIDTH,
+      activeRightTool: 'watchlist',
+      activeListId: 'favoriler',
+      lists: sanitizeLists([{ ...DEFAULT_LISTS[0], items: readGuestItems() ?? GUEST_DEFAULT_ITEMS }]),
+      quotesLoading: false,
+    };
+  }
+
   try {
     const stored = localStorage.getItem(LOCAL_STORAGE_KEY);
     if (stored) {
@@ -231,6 +331,21 @@ let fetchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let quotesInFlight = false;
 
 function saveToLocalStorage() {
+  if (guestMode) {
+    // Misafirin listesi kullanıcının yerel önbelleğine karışmaz.
+    try {
+      const fav = currentState.lists.find((g) => g.id === 'favoriler');
+      const items = (fav?.items ?? [])
+        .filter((i) => !isSection(i))
+        .map(({ id, kind, symbol, provider, name, exchange, flagColor, markColor, note }) => ({
+          id, kind, symbol, provider, name, exchange, flagColor, markColor, note,
+        }));
+      localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(items));
+    } catch {
+      // Depolama kapalıysa liste bu sekmede yaşar.
+    }
+    return;
+  }
   try {
     localStorage.setItem(
       LOCAL_STORAGE_KEY,
@@ -350,8 +465,39 @@ export const watchlistStore = {
    * Sunucuda kayıt yoksa (ilk geçiş veya yeni kullanıcı) yereldeki listeler
    * bir kez yukarı gönderilir; böylece mevcut favoriler kaybolmaz.
    */
+  /**
+   * Misafir oturumuna geçer: Favoriler yerel misafir listesinden (yoksa üç
+   * varsayılan sembolden) kurulur, özel listeler gösterilmez, sunucuya
+   * hiçbir şey yazılmaz.
+   */
+  enterGuestMode: () => {
+    if (guestMode) return;
+    guestMode = true;
+    syncedOnce = false;
+    const items = readGuestItems() ?? GUEST_DEFAULT_ITEMS;
+    currentState = {
+      ...currentState,
+      activeListId: 'favoriler',
+      lists: sanitizeLists([{ ...DEFAULT_LISTS[0], items }]),
+    };
+    saveToLocalStorage();
+    listeners.forEach((listener) => listener(currentState));
+    watchlistStore.fetchQuotes();
+  },
+
+  isGuestMode: (): boolean => guestMode,
+
   syncFromServer: async () => {
     const generation = getSessionGeneration();
+    if (guestMode) {
+      if (isGuestSession()) return;
+      // Açılışta kayıtlı misafir anahtarı yüzünden misafir modunda başladık
+      // ama oturum gerçek bir kullanıcıya ait (refresh cookie'si kazandı):
+      // misafir görünümünü bırak, kullanıcının listesine geç.
+      guestMode = false;
+      currentState = { ...currentState, activeListId: 'favoriler', lists: sanitizeLists(DEFAULT_LISTS) };
+      listeners.forEach((listener) => listener(currentState));
+    }
     // Token henüz yerleşmediyse istek 401 alır ve oturumu düşürür; bekle.
     if (!hasAccessToken()) return;
     // Aynı anda birden fazla senkronizasyon çalışmasın (React StrictMode
@@ -375,6 +521,7 @@ export const watchlistStore = {
         lastPersistedJson = payload;
         syncedOnce = true;
       }
+      carryOverGuestFavorites();
       watchlistStore.fetchQuotes();
     } catch (e) {
       if (e instanceof SessionChangedError) return;
@@ -396,6 +543,9 @@ export const watchlistStore = {
    * bellek durumu da uygulamanın varsayılanlarına döndürülür.
    */
   resetForLogout: () => {
+    // Misafir listesi (GUEST_STORAGE_KEY) bilerek silinmez: Google girişi de
+    // önce oturumu temizliyor ve bu semboller hesaba taşınmayı bekliyor.
+    guestMode = false;
     syncedOnce = false;
     syncInFlight = false;
     lastPersistedJson = '';
@@ -451,6 +601,10 @@ export const watchlistStore = {
 
   /** Yeni liste oluşturur ve kimliğini döndürür (çağıran hemen sembol ekleyebilsin). */
   createList: (name: string, emoji = '📋', color = '#6366f1'): string => {
+    if (guestMode) {
+      guestPromptStore.open('lists');
+      return '';
+    }
     const newGroup: WatchlistGroup = {
       id: `custom_${Date.now()}`,
       name,
@@ -480,6 +634,7 @@ export const watchlistStore = {
 
     const favorilerGroup = currentState.lists.find((g) => g.id === 'favoriler') || currentState.lists[0];
     if (favorilerGroup.items.some((i) => i.id === itemId)) return; // already in favoriler
+    if (guestLimitReached()) return;
 
     const updatedFavoriItems = [...favorilerGroup.items, newItem];
     const updatedLists = currentState.lists.map((g) =>
@@ -506,6 +661,7 @@ export const watchlistStore = {
 
     const target = currentState.lists.find((g) => g.id === listId);
     if (!target || target.items.some((i) => i.id === itemId)) return;
+    if (guestLimitReached()) return;
 
     // Sembol başka bir listede zaten varsa işaret/not gibi kullanıcı verisi
     // korunsun diye oradaki kayıt temel alınır.
@@ -720,6 +876,12 @@ export const watchlistStore = {
   },
 
   fetchQuotes: async () => {
+    // Misafir oturumu açıldı ama liste henüz misafir moduna geçmediyse önce
+    // geç (o da fiyatları çeker); kullanıcının listesiyle istek atılmasın.
+    if (isGuestSession() && !guestMode) {
+      watchlistStore.enterGuestMode();
+      return;
+    }
     const activeGroup = currentState.lists.find((g) => g.id === currentState.activeListId);
     if (!activeGroup || activeGroup.items.length === 0) return;
     // Önceki sorgu hâlâ sürüyorsa bu turu atla.

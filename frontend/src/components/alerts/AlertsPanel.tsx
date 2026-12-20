@@ -1,6 +1,8 @@
 import { useEffect, memo } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext';
 import {
-  Bell, Plus, Trash2, Power,
+  LogIn, Bell, Plus, Trash2, Power,
   TrendingUp, TrendingDown, Clock, GripVertical, X
 } from 'lucide-react';
 import { alertStore, useAlertStore, AlertItem } from '../../store/alertStore';
@@ -22,6 +24,9 @@ function AlertsPanel({
 }: AlertsPanelProps) {
   const [watchlistState] = useWatchlistStore();
   const [alertState] = useAlertStore();
+  const { isGuest } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
 
   // Genişlik tutamacı — izleme listesi paneliyle aynı davranış.
   const { panelRef, onResizePointerDown } = usePanelResize(watchlistState.panelWidth);
@@ -132,7 +137,25 @@ function AlertsPanel({
 
       {/* Alerts Content */}
       <div className="flex-1 overflow-y-auto p-2.5 space-y-3 custom-scrollbar">
-        {alertState.loading && alertState.alerts.length === 0 ? (
+        {isGuest ? (
+          /* Misafirde alarm listesi yok. Boş durum yerine neden olmadığını ve
+             nasıl açılacağını söyler; panelin dar genişliğine göre yazıldı. */
+          <div className="px-2 py-6">
+            <p className="text-sm font-medium text-content-strong">Alarmlar hesabınla çalışır</p>
+            <p className="mt-2 text-xs leading-relaxed text-content-muted">
+              Fiyat ya da gösterge seviyesi kurarsın; sunucu, sen başka bir sembole bakarken ya da uygulama
+              kapalıyken de kontrol eder. Bunun için alarmın bir hesaba bağlı olması gerekiyor.
+            </p>
+            <button
+              type="button"
+              onClick={() => navigate('/login', { state: { from: location.pathname } })}
+              className="mt-4 inline-flex h-8 items-center gap-1.5 rounded-md bg-accent-600 px-3 text-xs font-medium text-ink-950 transition-colors ease-out hover:bg-accent-400"
+            >
+              <LogIn className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
+              Google ile giriş yap
+            </button>
+          </div>
+        ) : alertState.loading && alertState.alerts.length === 0 ? (
           <div className="text-center py-8 text-xs text-content-faint">Alarmlar yükleniyor...</div>
         ) : alertState.alerts.length === 0 ? (
           <div className="text-center py-12 px-4 border border-dashed border-line rounded-2xl bg-canvas">

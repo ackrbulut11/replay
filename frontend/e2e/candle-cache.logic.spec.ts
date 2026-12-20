@@ -13,6 +13,7 @@ import {
   encodeCandles,
   formatUtcDate,
   formatUtcDateTime,
+  hasPeriodSpacing,
   isCacheableRange,
   isEntryUsable,
   mergeTail,
@@ -129,6 +130,28 @@ test.describe('isEntryUsable', () => {
 
   test('boş kayıt kullanılmaz', () => {
     expect(isEntryUsable({ bars: 0, historyFetchedAt: nowMs, newestTime: nowSec }, '1d', nowMs, 1e12)).toBe(false);
+  });
+});
+
+test.describe('hasPeriodSpacing', () => {
+  test('aylık kayıtta günlük mumlar reddedilir', () => {
+    expect(hasPeriodSpacing(series(0, 5), '1mo')).toBe(false);
+  });
+
+  test('gerçek aylık/haftalık seri kabul edilir', () => {
+    const months = [0, 31, 59, 90].map((d) => ({ time: d * DAY }));
+    expect(hasPeriodSpacing(months, '1mo')).toBe(true);
+    const weeks = [0, 7, 14].map((d) => ({ time: d * DAY }));
+    expect(hasPeriodSpacing(weeks, '1w')).toBe(true);
+  });
+
+  test('sona eklenmiş "son gün" mumu reddedilir', () => {
+    const months = [0, 31, 48].map((d) => ({ time: d * DAY }));
+    expect(hasPeriodSpacing(months, '1mo')).toBe(false);
+  });
+
+  test('diğer dilimler denetlenmez', () => {
+    expect(hasPeriodSpacing(series(0, 5), '1d')).toBe(true);
   });
 });
 

@@ -142,6 +142,29 @@ function pad(n: number): string {
   return String(n).padStart(2, '0');
 }
 
+/** Haftalık/aylık iki mum arasında olabilecek en kısa aralığın altı (sn). */
+const MIN_PERIOD_GAP_SEC: Record<string, number> = {
+  '1w': 6 * 86_400,
+  '1mo': 27 * 86_400,
+};
+
+/**
+ * Haftalık/aylık kayıt gerçekten o dilimin mumlarını mı taşıyor?
+ *
+ * Binance'in KuCoin yedeği eskiden `1mo` isteğine günlük mum döndürüyordu ve
+ * bu seri `…|1mo` anahtarıyla önbelleğe yazıldı. Böyle bir kayıt (ya da sona
+ * eklenmiş "son gün" satırı) bir sonraki açılışta yine günlük grafik
+ * gösterirdi; reddedilip sunucudan baştan çekilir.
+ */
+export function hasPeriodSpacing(candles: { time: number }[], timeframe: string): boolean {
+  const minGap = MIN_PERIOD_GAP_SEC[timeframe];
+  if (minGap === undefined) return true;
+  for (let i = 1; i < candles.length; i++) {
+    if (candles[i].time - candles[i - 1].time < minGap) return false;
+  }
+  return true;
+}
+
 /** Saniye → backend'in kabul ettiği UTC `YYYY-MM-DD HH:MM:SS`. */
 export function formatUtcDateTime(timeSec: number): string {
   const d = new Date(timeSec * 1000);
@@ -391,6 +414,7 @@ export class CandleCache {
   async getUsable(key: string, timeframe: string): Promise<CandleCacheEntry | undefined> {
     const entry = await this.get(key);
     if (!entry) return undefined;
+    if (!hasPeriodSpacing(entry.candles, timeframe)) return undefined;
     return isEntryUsable(entry, timeframe, this.options.now(), this.options.maxHistoryAgeMs)
       ? entry
       : undefined;

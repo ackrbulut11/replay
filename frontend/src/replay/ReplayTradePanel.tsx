@@ -194,6 +194,11 @@ export default function ReplayTradePanel({
   const handleOpen = useCallback(
     async (side: TradeSide) => {
       if (!currentPrice || busy) return;
+      // Emir anında oynatma durdurulur. Fiyat/mum zaten tıklama anında
+      // alınıyor; ama sunucu cevabı gelene kadar replay ilerlemeye devam
+      // ettiğinden işaret ekranda birkaç mum GERİDE beliriyor ve işlem
+      // "eski mumdan yapılmış" gibi görünüyordu.
+      replayStore.setState({ isPlaying: false });
 
       const stop = parsePositive(stopLoss);
       const target = parsePositive(takeProfit);
@@ -256,6 +261,11 @@ export default function ReplayTradePanel({
 
   const handleClose = useCallback(async () => {
     if (!position || !currentPrice || busy) return;
+      // Emir anında oynatma durdurulur. Fiyat/mum zaten tıklama anında
+      // alınıyor; ama sunucu cevabı gelene kadar replay ilerlemeye devam
+      // ettiğinden işaret ekranda birkaç mum GERİDE beliriyor ve işlem
+      // "eski mumdan yapılmış" gibi görünüyordu.
+      replayStore.setState({ isPlaying: false });
 
     setBusy(true);
     setError(null);

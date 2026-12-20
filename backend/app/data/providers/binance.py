@@ -181,6 +181,23 @@ def _is_invalid_symbol(response: requests.Response) -> bool:
         return False
 
 
+# KuCoin'in kendi aralığıyla değil günlükten toplanan dilimler -> pandas kuralı.
+# `W-MON` + left: Binance'in 1w mumu gibi Pazartesi 00:00 UTC'de başlar.
+KUCOIN_RESAMPLED = {"1w": "W-MON", "1mo": "MS"}
+
+
+def resample_kucoin_daily(daily: pd.DataFrame, rule: str) -> pd.DataFrame:
+    """KuCoin günlük mumlarını Binance'in dönem sınırlarıyla toplar."""
+    columns = ['timestamp', 'open', 'high', 'low', 'close', 'volume']
+    if daily.empty:
+        return pd.DataFrame(columns=columns)
+    grouped = daily.set_index("timestamp").resample(rule, label="left", closed="left")
+    out = grouped.agg(
+        {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
+    ).dropna(subset=["open", "high", "low", "close"])
+    return out.reset_index()[columns]
+
+
 class BinanceProvider(IDataProvider):
     def _fetch_kucoin_fallback(
         self, symbol: str, timeframe: str, start_time: datetime, end_time: datetime
@@ -198,6 +215,19 @@ class BinanceProvider(IDataProvider):
         KuCoin yanıt başına en çok 1500 mum döndürür ve YENİDEN ESKİYE sıralar,
         bu yüzden pencere sondan başa doğru kaydırılarak sayfalanır.
         """
+        # KuCoin'de aylık dilim YOK ve haftalık mumları Perşembe başlıyor
+        # (Binance: Pazartesi). Eskiden `1mo` sessizce `1day`e düşüyordu —
+        # aylık grafik günlük mumlarla açılıyordu — ve haftalık mumlar Binance
+        # parquet'ine kaymış günlerle karışıyordu. İkisi de günlükten,
+        # Binance'in dönem sınırlarıyla toplanır.
+        if timeframe in KUCOIN_RESAMPLED:
+            rule = KUCOIN_RESAMPLED[timeframe]
+            period_start = pd.Timestamp(start_time).to_period(
+                "M" if timeframe == "1mo" else "W-SUN"
+            ).start_time.to_pydatetime()
+            daily = self._fetch_kucoin_fallback(symbol, "1d", period_start, end_time)
+            return resample_kucoin_daily(daily, rule)
+
         tf_map = {
             "1m": "1min",
             "5m": "5min",
@@ -205,9 +235,10 @@ class BinanceProvider(IDataProvider):
             "1h": "1hour",
             "4h": "4hour",
             "1d": "1day",
-            "1w": "1week",
         }
-        k_tf = tf_map.get(timeframe, "1day")
+        k_tf = tf_map.get(timeframe)
+        if k_tf is None:
+            raise ValueError(f"KuCoin yedeği bu zaman dilimini desteklemiyor: {timeframe}")
         s = symbol.upper()
         if s.endswith("USDT") and "-" not in s:
             s = s[:-4] + "-USDT"

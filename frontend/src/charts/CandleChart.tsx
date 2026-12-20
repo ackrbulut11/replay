@@ -787,6 +787,11 @@ export default function CandleChart({
 
   const fullDataRef = useRef<CandleData[]>(data);
   fullDataRef.current = data;
+  // Seriye gerçekten verilen mumlar (tekilleştirilmiş, replay'de yalnızca görünen
+  // önek). Fare→zaman dönüşümü, grafiğin mantıksal indeksiyle AYNI diziyi
+  // kullanmalı; ham `data` ile indeksler kayınca sağdaki boş alan "mum aralığı"
+  // sanılıp çizim noktası eski bir mumun zamanına (ekranın soluna) düşüyordu.
+  const seriesCandlesRef = useRef<CandleData[] | null>(null);
 
   const prevVisibleLengthRef = useRef<number>(0);
   // Arkaplanda geçmişe dönük veri ekstansiyonunu (prepend) sembol/interval
@@ -1207,7 +1212,7 @@ export default function CandleChart({
     const series = candleSeriesRef.current;
     if (!chart || !series) return null;
 
-    const candles = fullDataRef.current;
+    const candles = seriesCandlesRef.current ?? fullDataRef.current;
     if (!candles || candles.length === 0) return null;
 
     const snapPrice = series.coordinateToPrice(y);
@@ -2182,6 +2187,7 @@ export default function CandleChart({
       seriesFeeder.feed(candleSeriesRef.current, chartSeriesData.candles, uniqueCount, identity);
       seriesFeeder.feed(volumeSeriesRef.current, chartSeriesData.volumes, uniqueCount, identity);
       primitiveRef.current?.setCandles(uniqueData);
+      seriesCandlesRef.current = uniqueData;
 
       if (mainLineSeriesRef.current) {
         seriesFeeder.feed(mainLineSeriesRef.current, chartSeriesData.lines, uniqueCount, identity);

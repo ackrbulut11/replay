@@ -319,8 +319,6 @@ class TradeJournal:
         """
         if trade.status == TradeStatus.CLOSED.value:
             return trade
-        if trade.stop_loss is None and trade.take_profit is None:
-            return trade
 
         position = {
             "side": trade.side,
@@ -333,6 +331,9 @@ class TradeJournal:
         }
         entry_bar = trade.entry_bar_index
 
+        has_levels = trade.stop_loss is not None or trade.take_profit is not None
+        last_bar: Optional[ReplayBar] = None
+
         bars = sorted(bars, key=lambda b: TradeJournal._utc(b.timestamp) if b.timestamp else datetime.min)
         for bar in bars:
             if trade.entry_time:
@@ -343,6 +344,10 @@ class TradeJournal:
                 and bar.bar_index is not None
                 and bar.bar_index <= entry_bar
             ):
+                continue
+
+            last_bar = bar
+            if not has_levels:
                 continue
 
             result = replay_engine.advance_bar(
@@ -371,6 +376,15 @@ class TradeJournal:
                 ),
             )
 
+        # Açık pozisyonun anlık kâr/zararı, girişten sonraki SON mumun
+        # kapanışından. Kalıcı değil (kolon yok): yalnızca bu cevapta taşınır,
+        # replay ilerledikçe istemci her mumda yenisini alır. Hesap
+        # `replay_engine`de — arayüz finansal hesap yapmaz (RULES.md "Yasaklar").
+        if last_bar is not None:
+            live = replay_engine.unrealized_pnl(position, last_bar.close)
+            trade.unrealized_pnl = live["pnl"]
+            trade.unrealized_pnl_percent = live["pnl_percent"]
+            trade.mark_price = last_bar.close
         return trade
 
     @staticmethod

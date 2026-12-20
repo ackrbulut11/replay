@@ -183,6 +183,11 @@ class TradeResponse(BaseModel):
     closed_at: Optional[datetime] = None
     # Kalıcı olarak kaydedildi mi (sonraki replay oturumlarında da görünür).
     is_saved: bool = False
+    # Yalnızca `/advance` cevabında dolu: açık pozisyonun, istemcinin gönderdiği
+    # son mumun kapanışına göre anlık (gerçekleşmemiş) kâr/zararı.
+    mark_price: Optional[float] = None
+    unrealized_pnl: Optional[float] = None
+    unrealized_pnl_percent: Optional[float] = None
 
     class Config:
         from_attributes = True

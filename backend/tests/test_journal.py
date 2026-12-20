@@ -550,3 +550,32 @@ class TestAdvanceSeviyeTetikleme(JournalTestCase):
         session = self.journal.get_session(self.db, session_id, user_id=self.alice.id)
         # Giris 100, cikis 95, miktar 2 -> -10 TL
         self.assertAlmostEqual(session.current_balance, 10000.0 - 10.0)
+
+
+class TestAdvanceAnlikKarZarar(TestAdvanceSeviyeTetikleme):
+    """Acik pozisyonun anlik K/Z'si, girisden sonraki son mumun kapanisindan.
+
+    Replay'de pozisyon acikken kullanici ne kadar kar/zararda oldugunu
+    goremiyordu; yuzde sunucuda hesaplanir (arayuz finansal hesap yapmaz).
+    """
+
+    def test_son_mumun_kapanisindan_hesaplanir(self):
+        trade = self._open()
+        result = self.journal.advance(
+            self.db, trade,
+            [self._bar(11, high=105, low=99, close=102), self._bar(12, high=106, low=100, close=104)],
+        )
+        self.assertEqual(result.status, TradeStatus.OPEN.value)
+        self.assertAlmostEqual(result.mark_price, 104.0)
+        self.assertAlmostEqual(result.unrealized_pnl_percent, 4.0)
+        self.assertAlmostEqual(result.unrealized_pnl, 8.0)  # miktar 2
+
+    def test_seviyesiz_pozisyonda_da_hesaplanir(self):
+        trade = self._open(stop_loss=None, take_profit=None, side=TradeSide.SHORT)
+        result = self.journal.advance(self.db, trade, [self._bar(11, high=99, low=95, close=97)])
+        self.assertAlmostEqual(result.unrealized_pnl_percent, 3.0)
+
+    def test_giris_bari_sayilmaz(self):
+        trade = self._open()
+        result = self.journal.advance(self.db, trade, [self._bar(10, high=101, low=99, close=100)])
+        self.assertIsNone(getattr(result, "unrealized_pnl_percent", None))

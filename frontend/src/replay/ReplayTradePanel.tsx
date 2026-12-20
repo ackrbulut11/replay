@@ -20,6 +20,7 @@ import { useDraggablePanel } from '../hooks/useDraggablePanel';
 import { logError, logEvent } from '../services/eventLog';
 import type { TradeSide } from '../types/journal';
 import { errorMessage } from '../utils/errors';
+import { formatPercent } from '../utils/format';
 import { getSessionGeneration } from '../auth/authSession';
 import { pendingReplayBars } from '../utils/replayBars';
 
@@ -123,6 +124,12 @@ export default function ReplayTradePanel({
   const advanceInFlightRef = useRef<string | null>(null);
   const activePositionRef = useRef<string | null>(null);
   const [advanceRevision, setAdvanceRevision] = useState(0);
+  // Açık pozisyonun anlık K/Z'si — `/advance` cevabından (sunucu hesaplar).
+  // Hangi pozisyona ait olduğu da tutulur: yeni pozisyona geçildiğinde eski
+  // pozisyonun yüzdesi bir an bile gösterilmesin.
+  const [livePnl, setLivePnl] = useState<{
+    positionId: string; percent: number; mark: number | null;
+  } | null>(null);
   const positionId = position?.id ?? null;
   const positionEntryTime = position?.entry_time ?? null;
   const positionEntryBar = position?.entry_bar_index ?? null;
@@ -153,6 +160,13 @@ export default function ReplayTradePanel({
         if (!isCurrent()) return;
         lastCheckedTimeRef.current = pending[pending.length - 1].bar.time;
         succeeded = true;
+        if (updated.status !== 'CLOSED' && updated.unrealized_pnl_percent != null) {
+          setLivePnl({
+            positionId,
+            percent: updated.unrealized_pnl_percent,
+            mark: updated.mark_price ?? null,
+          });
+        }
         if (updated.status === 'CLOSED') {
           replayStore.setState({ isPlaying: false });
           void journalStore.reload(symbol, sessionId);
@@ -305,6 +319,7 @@ export default function ReplayTradePanel({
   }, [handleOpen, handleClose, position]);
 
   const disabled = busy || !currentPrice;
+  const currentPnl = livePnl && livePnl.positionId === positionId ? livePnl : null;
   const levelSuffix = levelMode === 'percent' ? '%' : '';
   // Alanlar dar tutulur: şerit tek satırda kaldığı sürece mumları örtmez.
   const inputClass =
@@ -362,6 +377,24 @@ export default function ReplayTradePanel({
             <span title="Hedef seviyesi">
               H <span className="text-profit-400/90">{formatPrice(position.take_profit)}</span>
             </span>
+          </span>
+
+          {/* Anlık K/Z: girişten sonraki ilk mum geçene kadar "—". */}
+          <span
+            title={
+              currentPnl
+                ? `Son mum kapanışına (${formatPrice(currentPnl.mark)}) göre gerçekleşmemiş kâr/zarar`
+                : 'Kâr/zarar girişten sonraki ilk mumda görünür'
+            }
+            className={`text-2xs font-mono font-semibold tabular-nums ${
+              !currentPnl
+                ? 'text-content-faint'
+                : currentPnl.percent >= 0
+                  ? 'text-profit-400'
+                  : 'text-loss-400'
+            }`}
+          >
+            {currentPnl ? formatPercent(currentPnl.percent, { signed: true }) : '—'}
           </span>
 
           <button

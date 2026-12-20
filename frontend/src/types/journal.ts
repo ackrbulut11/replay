@@ -35,6 +35,13 @@ export interface JournalTrade {
   closed_at?: string | null;
   /** Kalıcı kaydedildi mi — aynı paritedeki sonraki replaylerde de görünür. */
   is_saved?: boolean;
+  /**
+   * Yalnızca `/advance` cevabında: açık pozisyonun gönderilen son mumun
+   * kapanışına göre anlık (gerçekleşmemiş) kâr/zararı. Sunucu hesaplar.
+   */
+  mark_price?: number | null;
+  unrealized_pnl?: number | null;
+  unrealized_pnl_percent?: number | null;
 }
 
 export interface TradeOpenRequest {

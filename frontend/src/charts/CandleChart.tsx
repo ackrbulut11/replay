@@ -106,7 +106,7 @@ type LegendIndicatorConfig = {
   stdDev?: number;
   upperColor?: string;
 };
-import { Loader2, Calendar, SlidersHorizontal, AlertCircle, BarChart3, RotateCcw, Scissors, Search, Bookmark, Plus, Bell, Trash2, X, Zap, Settings2, ChevronRight, Eye, EyeOff } from 'lucide-react';
+import { Loader2, Calendar, SlidersHorizontal, AlertCircle, BarChart3, RotateCcw, Scissors, Search, Bookmark, Plus, Bell, Trash2, X, Zap, Settings2, ChevronRight, Eye, EyeOff, Play, Pause, SkipForward, PanelLeftOpen, PanelLeftClose } from 'lucide-react';
 import { useVisibleInterval } from '../hooks/useVisibleInterval';
 import { useReplayStore, replayStore } from '../store/replayStore';
 import ReplayControls from '../replay/ReplayControls';
@@ -263,6 +263,12 @@ export default function CandleChart({
   chartOffsetRef.current = chartOffset;
   // Replay çerçevesinde grafiğe ayrılan boş alan — ofset buradan ölçülür.
   const replayChartSlotRef = useRef<HTMLDivElement>(null);
+  // Sol replay paneli daraltılabilir: telefonda 200px'lik panel grafiğe
+  // ~30px bırakıyordu. Dar ekranda kapalı başlar; kapalıyken yalnızca ince
+  // bir ikon şeridi (aç, oynat, ilerlet, çık) kalır.
+  const [isReplayPanelCollapsed, setIsReplayPanelCollapsed] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
+  );
   const chartRef = useRef<ReturnType<typeof createChart> | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const mainLineSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
@@ -3011,6 +3017,8 @@ export default function CandleChart({
     ? `calc(${chartOffset.left}px + (100% - ${chartOffset.left}px) / 2)`
     : '50%';
   const offsetTop = chartOffset?.top ?? 0;
+  // Daraltılmış replay şeridindeki oynat/ilerlet düğmeleri için (ReplayControls ile aynı kural).
+  const replayAtEnd = replayState.currentIndex !== null && replayState.currentIndex >= data.length - 1;
 
 
   
@@ -3670,8 +3678,76 @@ export default function CandleChart({
           <div className="flex min-h-0 flex-1 gap-2">
             <div
               data-testid="replay-side-panel"
-              className="pointer-events-auto flex w-[200px] shrink-0 flex-col overflow-y-auto rounded-xl border border-line bg-canvas text-content-strong shadow-2xl select-none animate-fadeIn"
+              data-collapsed={isReplayPanelCollapsed || undefined}
+              className={`pointer-events-auto flex ${
+                isReplayPanelCollapsed ? 'w-11' : 'w-[200px]'
+              } shrink-0 flex-col overflow-y-auto rounded-xl border border-line bg-canvas text-content-strong shadow-2xl select-none animate-fadeIn`}
             >
+              {/* Daraltılmış hâl: dikey ikon şeridi. Yalnızca en sık
+                  kullanılan eylemler; gerisi için panel açılır. */}
+              {isReplayPanelCollapsed && (
+                <div className="flex flex-col items-center gap-1 p-1.5">
+                  <button
+                    onClick={() => setIsReplayPanelCollapsed(false)}
+                    title="Paneli aç"
+                    aria-label="Replay panelini aç"
+                    className="flex h-8 w-8 items-center justify-center rounded-md text-content-muted hover:bg-white/[0.08] hover:text-content-strong"
+                  >
+                    <PanelLeftOpen className="h-4 w-4" />
+                  </button>
+                  <div className="my-0.5 h-px w-6 bg-line" aria-hidden="true" />
+                  <button
+                    onClick={handleTogglePlay}
+                    disabled={replayAtEnd}
+                    title={replayState.isPlaying ? 'Durdur (P)' : 'Oynat (P)'}
+                    aria-label={replayState.isPlaying ? 'Durdur' : 'Oynat'}
+                    className={`flex h-8 w-8 items-center justify-center rounded-md disabled:cursor-not-allowed disabled:opacity-30 ${
+                      replayState.isPlaying
+                        ? 'bg-accent-500/20 text-accent-400'
+                        : 'bg-ink-50 text-ink-950 hover:bg-accent-300'
+                    }`}
+                  >
+                    {replayState.isPlaying ? (
+                      <Pause className="h-4 w-4 fill-current" />
+                    ) : (
+                      <Play className="ml-px h-4 w-4 fill-current" />
+                    )}
+                  </button>
+                  <button
+                    onClick={handleStepForward}
+                    disabled={replayState.isPlaying || replayAtEnd}
+                    title="1 mum ilerlet (Space)"
+                    aria-label="1 mum ilerlet"
+                    className="flex h-8 w-8 items-center justify-center rounded-md text-accent-400 hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-30"
+                  >
+                    <SkipForward className="h-4 w-4" />
+                  </button>
+                  <button
+                    onClick={handleToggleReplayMode}
+                    title="Replay Modundan Çık (X)"
+                    aria-label="Replay modundan çık"
+                    className="flex h-8 w-8 items-center justify-center rounded-md text-loss-400 hover:bg-loss-500/20 hover:text-loss-300"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
+              {/* Tam panel daraltılınca DOM'dan çıkarılmaz, yalnızca gizlenir:
+                  ReplayTradePanel açık pozisyonun stop/hedef kontrolünü mum
+                  ilerledikçe kendi içinde yapıyor; unmount edilse panel
+                  kapalıyken stop'lar tetiklenmezdi. */}
+              <div className={isReplayPanelCollapsed ? 'hidden' : 'flex flex-col'}>
+              <div className="flex h-7 items-center justify-between border-b border-line pl-2.5 pr-1">
+                <span className="text-2xs font-medium uppercase tracking-wide text-content-faint">Replay</span>
+                <button
+                  onClick={() => setIsReplayPanelCollapsed(true)}
+                  title="Paneli daralt"
+                  aria-label="Replay panelini daralt"
+                  className="flex h-6 w-6 items-center justify-center rounded-md text-content-faint hover:bg-white/[0.08] hover:text-content-strong"
+                >
+                  <PanelLeftClose className="h-3.5 w-3.5" />
+                </button>
+              </div>
               <ReplayControls
                 totalBars={data.length}
                 onStepForward={handleStepForward}
@@ -3698,6 +3774,7 @@ export default function CandleChart({
                   bars={visibleData as ReplayBarInput[]}
                 />
               )}
+              </div>
             </div>
             <div ref={replayChartSlotRef} className="min-w-0 flex-1" />
           </div>

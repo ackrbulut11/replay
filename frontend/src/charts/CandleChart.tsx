@@ -246,6 +246,23 @@ export default function CandleChart({
   const [chartType, setChartType] = useState<'candlestick' | 'line'>('candlestick');
 
   const chartContainerRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  /**
+   * Replay sırasında grafiğin kök kutuya göre kaydırıldığı mesafe.
+   *
+   * Replay kontrolleri artık grafiğin ÜSTÜNDE yüzmüyor: geçmiş şeridi üstte,
+   * kontrol/işlem paneli solda kendi alanını alır ve grafik kalan yere sığar.
+   * Grafik kutusu DOM'da yerini değiştirmez (yeniden mount edilirse
+   * lightweight-charts boş bir düğüme bağlı kalır); yalnızca `top`/`left`
+   * değerleri kaydırılır. Sağ ve alt kenar değişmez, bu yüzden fiyat
+   * cetveline göre konumlanan katmanlar olduğu gibi kalır; y koordinatıyla
+   * konumlananlar ise bu ofseti ekler. Replay dışında `null`.
+   */
+  const [chartOffset, setChartOffset] = useState<{ top: number; left: number } | null>(null);
+  const chartOffsetRef = useRef<{ top: number; left: number } | null>(null);
+  chartOffsetRef.current = chartOffset;
+  // Replay çerçevesinde grafiğe ayrılan boş alan — ofset buradan ölçülür.
+  const replayChartSlotRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<ReturnType<typeof createChart> | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const mainLineSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
@@ -1854,7 +1871,7 @@ export default function CandleChart({
           currentCrosshairYRef.current = y;
           currentCrosshairPriceRef.current = price;
           if (plusButtonRef.current) {
-            plusButtonRef.current.style.top = `${y - 12}px`;
+            plusButtonRef.current.style.top = `${y - 12 + (chartOffsetRef.current?.top ?? 0)}px`;
             if (!plusMenuRef.current) {
               plusButtonRef.current.style.display = 'flex';
             }
@@ -2962,10 +2979,43 @@ export default function CandleChart({
     !replayState.isReplayActive && Boolean(symbol) && Boolean(provider),
   );
 
+  // Replay çerçevesindeki grafik alanını ölç ve grafik kutusunu oraya kaydır.
+  // Geçmiş şeridi açılıp kapandığında alanın boyu değişir; ResizeObserver
+  // hem bunu hem pencere boyutunu yakalar. Grafiğin kendi ResizeObserver'ı
+  // (bkz. createChart etkisi) yeni boyutla `chart.resize` çağırır.
+  const isReplayActive = replayState.isReplayActive;
+  useEffect(() => {
+    const slot = replayChartSlotRef.current;
+    const root = rootRef.current;
+    if (!isReplayActive || !slot || !root) {
+      setChartOffset(null);
+      return;
+    }
+    const measure = () => {
+      const s = slot.getBoundingClientRect();
+      const r = root.getBoundingClientRect();
+      // Kök kutunun 1px kenarlığı: absolute konum dolgu kutusuna göredir.
+      const top = Math.round(s.top - r.top - root.clientTop);
+      const left = Math.round(s.left - r.left - root.clientLeft);
+      setChartOffset((prev) => (prev && prev.top === top && prev.left === left ? prev : { top, left }));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(slot);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [isReplayActive]);
+
+  // Grafiğe bağlı (ortalanan) katmanlar için yatay orta nokta.
+  const chartCenterLeft = chartOffset
+    ? `calc(${chartOffset.left}px + (100% - ${chartOffset.left}px) / 2)`
+    : '50%';
+  const offsetTop = chartOffset?.top ?? 0;
+
 
   
   return (
-    <div className="relative w-full h-full border border-line rounded-xl overflow-hidden bg-canvas">
+    <div ref={rootRef} className="relative w-full h-full border border-line rounded-xl overflow-hidden bg-canvas">
       {/* Yüzen Kontrol Paneli Araç Çubuğu.
           `lg`nin altında tek satıra sığmıyor (etiketlerle birlikte ~970px
           istiyor), bu yüzden sarmalanabilir: ikincil kontroller "Araçlar"
@@ -3359,7 +3409,20 @@ export default function CandleChart({
           uzatılan şeffaf bir sütun, grafiğin o yatay bandındaki sürükleme ve
           yakınlaştırmayı yutardı. İçindeki şerit gerekirse kendi içinde
           yatay kayar. */}
-      <div className="absolute top-[62px] left-2 z-20 flex max-w-[calc(100%-1rem)] flex-col items-start gap-1.5">
+      <div
+        className="absolute z-20 flex flex-col items-start gap-1.5"
+        /* Replay'de grafik alanının içine, sol paneli örtmeyecek şekilde
+           taşınır. */
+        style={
+          chartOffset
+            ? {
+                top: chartOffset.top + 8,
+                left: chartOffset.left + 8,
+                maxWidth: `calc(100% - ${chartOffset.left + 16}px)`,
+              }
+            : { top: 62, left: 8, maxWidth: 'calc(100% - 1rem)' }
+        }
+      >
         <DrawingToolbar
           activeTool={activeTool}
           snapEnabled={snapEnabled}
@@ -3589,41 +3652,55 @@ export default function CandleChart({
         </div>
       )}
 
-      {/* Yüzen Replay Araç Çubuğu Kontrolleri + Manuel İşlem Paneli (Faz 4).
-          Panel, araç çubuğunun tam altında ve ortalanmış başlar; başlıktan
-          sürüklenerek istenen yere taşınabilir (bkz. ReplayTradePanel). */}
+      {/* Replay düzeni (Faz 4): üstte yatay geçmiş şeridi, altında solda
+          kontrol + manuel işlem paneli, sağda grafik.
+
+          Eskiden bu üçü grafiğin ortasında yüzüyor ve mumları örtüyordu. Artık
+          hiçbiri grafiğin üstüne binmez: çerçeve kendi içinde yer paylaştırır,
+          grafiğe kalan alan (`replayChartSlotRef`) ölçülür ve grafik kutusu
+          oraya kaydırılır (bkz. `chartOffset`). Çerçevenin kendisi tıklamayı
+          geçirir; yalnızca şerit ve panel etkileşimlidir. */}
       {replayState.isReplayActive && (
-        /* Genişlik grafiğe göre sınırlanır: içerideki şeritler (kontroller,
-           işlem paneli, geçmiş) telefonda tek satıra sığmıyor ve ekranın
-           dışına taşıyordu — artık sarmalanıp ortalanıyorlar. */
-        <div className="absolute top-16 left-1/2 z-30 flex max-w-[calc(100%-1rem)] -translate-x-1/2 flex-col items-center gap-2">
-          <ReplayControls
-            totalBars={data.length}
-            onStepForward={handleStepForward}
-            onTogglePlay={handleTogglePlay}
-            onStartSelection={handleStartSelection}
-            onExitReplay={handleToggleReplayMode}
-            onResetToCutoff={handleResetToCutoff}
-          />
-          {!replayState.isSelectingCutoff && data.length > 0 && (
-            <ReplayTradePanel
-              symbol={symbol}
-              provider={provider}
-              timeframe={timeframe}
-              currentPrice={
-                data[Math.min(replayState.currentIndex ?? data.length - 1, data.length - 1)]?.close
-              }
-              currentBarIndex={replayState.currentIndex}
-              currentBarTime={
-                data[Math.min(replayState.currentIndex ?? data.length - 1, data.length - 1)]?.time as number
-              }
-              /* Stop/hedef kontrolü mumun yükseğine/düşüğüne bakıyor; panel
-                 yalnızca kapanışı biliyordu. `visibleData` imlecin ilerisini
-                 içermez, yani lookahead sızıntısı yok. */
-              bars={visibleData as ReplayBarInput[]}
-            />
+        <div className="pointer-events-none absolute top-[62px] left-2 right-2 bottom-2 z-30 flex flex-col gap-2">
+          {!replayState.isSelectingCutoff && (
+            <div className="pointer-events-auto">
+              <ReplayHistoryPanel symbol={symbol} />
+            </div>
           )}
-          {!replayState.isSelectingCutoff && <ReplayHistoryPanel symbol={symbol} />}
+          <div className="flex min-h-0 flex-1 gap-2">
+            <div
+              data-testid="replay-side-panel"
+              className="pointer-events-auto flex w-[200px] shrink-0 flex-col overflow-y-auto rounded-xl border border-line bg-canvas text-content-strong shadow-2xl select-none animate-fadeIn"
+            >
+              <ReplayControls
+                totalBars={data.length}
+                onStepForward={handleStepForward}
+                onTogglePlay={handleTogglePlay}
+                onStartSelection={handleStartSelection}
+                onExitReplay={handleToggleReplayMode}
+                onResetToCutoff={handleResetToCutoff}
+              />
+              {!replayState.isSelectingCutoff && data.length > 0 && (
+                <ReplayTradePanel
+                  symbol={symbol}
+                  provider={provider}
+                  timeframe={timeframe}
+                  currentPrice={
+                    data[Math.min(replayState.currentIndex ?? data.length - 1, data.length - 1)]?.close
+                  }
+                  currentBarIndex={replayState.currentIndex}
+                  currentBarTime={
+                    data[Math.min(replayState.currentIndex ?? data.length - 1, data.length - 1)]?.time as number
+                  }
+                  /* Stop/hedef kontrolü mumun yükseğine/düşüğüne bakıyor; panel
+                     yalnızca kapanışı biliyordu. `visibleData` imlecin ilerisini
+                     içermez, yani lookahead sızıntısı yok. */
+                  bars={visibleData as ReplayBarInput[]}
+                />
+              )}
+            </div>
+            <div ref={replayChartSlotRef} className="min-w-0 flex-1" />
+          </div>
         </div>
       )}
 
@@ -3632,7 +3709,11 @@ export default function CandleChart({
         /* Zıplama animasyonu kaldırıldı: talimat şeridi zaten ekranın
            ortasında ve tek başına duruyor, hareket okumayı kolaylaştırmıyordu
            — bir kez belirmesi yeterli. */
-        <div className="pointer-events-none absolute left-1/2 top-28 z-30 flex -translate-x-1/2 animate-scaleUp select-none items-center gap-2 rounded-md border border-warn-500/40 bg-surface-overlay px-3.5 py-2 text-xs text-warn-300 shadow-lg">
+        <div
+          /* Grafik alanının altında, zaman ekseninin hemen üstünde: üstteki
+             çizim araç çubuğu ve gösterge lejantlarıyla çakışmaz. */
+          style={{ left: chartCenterLeft, bottom: 44 }}
+          className="pointer-events-none absolute z-30 flex whitespace-nowrap -translate-x-1/2 animate-scaleUp select-none items-center gap-2 rounded-md border border-warn-500/40 bg-surface-overlay px-3.5 py-2 text-xs text-warn-300 shadow-lg">
           <Scissors className="h-3.5 w-3.5" strokeWidth={1.75} />
           <span>Kesmek istediğiniz muma grafikte tıklayın</span>
         </div>
@@ -3642,7 +3723,12 @@ export default function CandleChart({
           (ör. replay konumu bu zaman diliminde yok, en eski muma taşındı).
           Grafiği kapatmaz; kullanıcı kapatabilir, sonraki yüklemede sıfırlanır. */}
       {notice && !loading && (
-        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-1.5rem)] max-w-xl flex items-start gap-2.5 bg-warn-500/10 border border-warn-500/30 rounded-lg px-3.5 py-2.5 shadow-2xl backdrop-blur-md">
+        <div
+          style={{
+            left: chartCenterLeft,
+            width: chartOffset ? `calc(100% - ${chartOffset.left + 24}px)` : 'calc(100% - 1.5rem)',
+          }}
+          className="absolute bottom-3 -translate-x-1/2 z-30 max-w-xl flex items-start gap-2.5 bg-warn-500/10 border border-warn-500/30 rounded-lg px-3.5 py-2.5 shadow-2xl backdrop-blur-md">
           <AlertCircle className="w-4 h-4 text-warn-400 shrink-0 mt-0.5" />
           <span className="text-warn-100/90 text-xs leading-relaxed">{notice}</span>
           <button
@@ -3663,8 +3749,8 @@ export default function CandleChart({
         return (
           <div
             key={item.id}
-            style={{ top: `${item.y - 14}px` }}
-            className={`absolute left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3 py-1 rounded-md bg-[#131722]/95 border border-line-strong text-content-strong text-xs font-mono font-medium shadow-2xl backdrop-blur-md transition-all duration-150 select-none group ${
+            style={{ top: `${item.y - 14 + offsetTop}px`, left: chartCenterLeft }}
+            className={`absolute -translate-x-1/2 z-30 flex items-center gap-2 px-3 py-1 rounded-md bg-[#131722]/95 border border-line-strong text-content-strong text-xs font-mono font-medium shadow-2xl backdrop-blur-md transition-all duration-150 select-none group ${
               isNearLine ? 'opacity-100 scale-100 pointer-events-auto' : 'opacity-0 scale-95 pointer-events-none hover:opacity-100 hover:pointer-events-auto'
             }`}
           >
@@ -3689,8 +3775,8 @@ export default function CandleChart({
       {/* (+) Butonunun Üzerindeyken Fiyat Çizgisinin Kaybolmasını Engelleyen Yatay Çizgi Overlay'i */}
       {(isHoveringPlusButton || plusMenu !== null) && currentCrosshairYRef.current !== null && (
         <div
-          style={{ top: `${currentCrosshairYRef.current}px` }}
-          className="absolute left-0 right-[56px] border-b border-dashed border-line-strong/80 z-20 pointer-events-none"
+          style={{ top: `${currentCrosshairYRef.current + offsetTop}px`, left: chartOffset?.left ?? 0 }}
+          className="absolute right-[56px] border-b border-dashed border-line-strong/80 z-20 pointer-events-none"
         />
       )}
 
@@ -3735,7 +3821,7 @@ export default function CandleChart({
       {plusMenu && (
         <div
           id="plus-menu-popover"
-          style={{ top: `${Math.max(10, plusMenu.y - 18)}px` }}
+          style={{ top: `${Math.max(10, plusMenu.y - 18) + offsetTop}px` }}
           className="absolute right-[84px] z-40 w-[310px] max-w-[calc(100%-5.5rem)] bg-[#1e222d] border border-[#2a2e39] rounded-xl shadow-2xl py-1.5 text-xs animate-fadeIn select-none backdrop-blur-md"
         >
           {/* Alarm Ekle Menü Seçeneği - Modal Açmadan Doğrudan Anında Ekler */}
@@ -3773,11 +3859,18 @@ export default function CandleChart({
         </div>
       )}
 
-      <div ref={chartContainerRef} className="absolute inset-0 w-full h-full z-10" />
+      <div
+        ref={chartContainerRef}
+        className="absolute inset-0 z-10"
+        style={chartOffset ? { top: chartOffset.top, left: chartOffset.left } : undefined}
+      />
 
       {/* Alt Panel Gösterge Ayarları ve Lejantları (RSI & MACD) */}
       {(indicators.rsi || indicators.macd) && (
-        <div className="absolute bottom-3 left-3 z-20 flex flex-wrap gap-2 pointer-events-auto">
+        <div
+          className="absolute bottom-3 z-20 flex flex-wrap gap-2 pointer-events-auto"
+          style={{ left: (chartOffset?.left ?? 0) + 12 }}
+        >
           {indicators.rsi && (
             <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-canvas border border-line text-xs shadow-md backdrop-blur-md select-none text-content-strong">
               <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: indicatorSettings.rsi.color }} />

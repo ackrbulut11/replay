@@ -16,15 +16,15 @@ import threading
 import time
 from typing import Optional, List, Dict
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import MarketPrincipal, get_market_principal
 from app.core.config import settings
 from app.core.errors import symbol_not_found_error
 from app.data.providers.base import SymbolNotFoundError
 from app.core.perf import carry_request_context, note_rows
-from app.core.security import RateLimiter
+from app.core.security import RateLimiter, client_ip
 from app.data.loader import (
     loader as shared_loader,
     SOURCE_TIMEFRAME_COLUMN,
@@ -34,7 +34,6 @@ from app.data.loader import (
 from app.data.symbols import get_symbols, search_symbols
 from app.data.warmup import default_history_start
 from app.utils.time import utc_now
-from app.database.models import User
 
 logger = logging.getLogger(__name__)
 
@@ -49,16 +48,49 @@ _rate_limiter = RateLimiter(
 )
 
 
-def rate_limited_user(current_user: User = Depends(get_current_user)) -> User:
-    """Giriş yapmış kullanıcıyı döndürür ve istek sayacını işletir."""
-    _rate_limiter.check(current_user.id)
-    return current_user
+_guest_rate_limiter = RateLimiter(
+    max_requests=settings.GUEST_RATE_LIMIT_PER_MINUTE,
+    window_seconds=60,
+    detail="Misafir istek sınırına ulaşıldı. Sınırsız kullanım için giriş yapın.",
+)
+
+# Misafirin görebildiği zaman dilimleri. Dakikalık veriler sağlayıcı kotasının
+# ve parquet önbelleğinin asıl tüketicisi; misafire kapalıdır.
+GUEST_TIMEFRAMES = frozenset({"1h", "4h", "1d"})
+
+
+def rate_limited_principal(
+    request: Request,
+    principal: MarketPrincipal = Depends(get_market_principal),
+) -> MarketPrincipal:
+    """Kullanıcıyı ya da misafiri döndürür ve istek sayacını işletir.
+
+    Misafir kimliği serbestçe yeniden alınabildiği için misafirin sayacı token'a
+    değil IP'ye bağlıdır; yoksa her yeni token sınırı sıfırlardı.
+    """
+    if principal.is_guest:
+        _guest_rate_limiter.check(f"guest:{client_ip(request)}")
+    else:
+        _rate_limiter.check(principal.id)
+    return principal
+
+
+def _guest_forbidden(detail: str) -> HTTPException:
+    return HTTPException(status_code=403, detail=detail)
+
+
+def _require_guest_timeframe(principal: MarketPrincipal, timeframe: str) -> None:
+    if principal.is_guest and timeframe not in GUEST_TIMEFRAMES:
+        raise _guest_forbidden(
+            "Misafir modunda yalnızca 1 saat, 4 saat ve 1 gün verileri açık. "
+            "Diğer zaman dilimleri için giriş yapın."
+        )
 
 
 router = APIRouter(
     prefix="/market",
     tags=["market"],
-    dependencies=[Depends(rate_limited_user)],
+    dependencies=[Depends(rate_limited_principal)],
 )
 # Paylasilan tek ornek (bkz. data/loader.py sonundaki not).
 loader = shared_loader
@@ -115,7 +147,8 @@ def get_market_quotes(
         min_length=1,
         max_length=10000,
         description="Comma-separated provider:symbol pairs, e.g. bist:THYAO,nasdaq:AAPL,binance:BTCUSDT",
-    )
+    ),
+    principal: MarketPrincipal = Depends(rate_limited_principal),
 ) -> List[Dict]:
     """Returns latest price and daily change percentage for a list of symbols concurrently."""
     from datetime import timedelta
@@ -127,6 +160,10 @@ def get_market_quotes(
         raise HTTPException(
             status_code=400,
             detail=f"Tek istekte en fazla {MAX_QUOTES_PER_REQUEST} sembol sorgulanabilir.",
+        )
+    if principal.is_guest and len(item_pairs) > settings.GUEST_MAX_QUOTE_SYMBOLS:
+        raise _guest_forbidden(
+            f"Misafir modunda izleme listesi en fazla {settings.GUEST_MAX_QUOTE_SYMBOLS} sembol olabilir."
         )
 
     def fetch_single_quote(item: str) -> Dict:
@@ -194,6 +231,7 @@ def get_market_coverage(
     provider: str = Query(..., min_length=1, max_length=16, pattern=r"^[a-z]+$"),
     symbol: str = Query(..., min_length=1, max_length=32, pattern=r"^[A-Za-z0-9./^=_-]+$"),
     timeframe: str = Query(..., pattern=r"^(1m|5m|15m|1h|4h|1d|1w|1mo)$"),
+    principal: MarketPrincipal = Depends(rate_limited_principal),
 ):
     """
     Bir zaman dilimi için önbellekteki tarih aralığını döndürür.
@@ -202,7 +240,11 @@ def get_market_coverage(
     çözünürlükte var olup olmadığını veri indirmeden kontrol etmek için
     kullanılır. Önbellek yoksa `available: false` döner — bu "veri yok"
     değil "bilinmiyor" demektir, istemci buna dayanarak engelleme yapmaz.
+
+    Yalnızca replay kullanır; replay misafire kapalı olduğundan bu uç da kapalı.
     """
+    if principal.is_guest:
+        raise _guest_forbidden("Replay misafir modunda kullanılamaz. Giriş yapın.")
     try:
         coverage = loader.get_coverage(provider, symbol, timeframe)
     except ValueError as exc:
@@ -280,6 +322,7 @@ def get_market_window(
     anchor: int = Query(..., description="Pencerenin merkezi — saniye cinsinden unix zaman damgası"),
     bars_before: int = Query(WINDOW_BARS_BEFORE, gt=0, le=5000, description="Çapanın gerisindeki mum sayısı"),
     bars_after: int = Query(WINDOW_BARS_AFTER, gt=0, le=5000, description="Çapanın ilerisindeki mum sayısı"),
+    principal: MarketPrincipal = Depends(rate_limited_principal),
 ):
     """
     `anchor` etrafındaki sabit sayıda mumu döndürür — replay'de zaman dilimi
@@ -300,6 +343,9 @@ def get_market_window(
     `_prepend_display_fill`); o durumda her mum geldiği dilimi `tf` alanıyla
     taşır (bkz. `_to_chart_candles`).
     """
+    # Canlı grafiğin geçmiş derinleştirmesi de bu ucu kullandığı için misafire
+    # açık; yalnızca zaman dilimi sınırlı.
+    _require_guest_timeframe(principal, timeframe)
     try:
         df = loader.get_window(
             provider_name=provider,
@@ -329,8 +375,10 @@ def get_market_data(
     symbol: str = Query(..., min_length=1, max_length=32, pattern=r"^[A-Za-z0-9./^=_-]+$"),
     timeframe: str = Query(..., pattern=r"^(1m|5m|15m|1h|4h|1d|1w|1mo)$"),
     start: Optional[str] = Query(None, description="Start date (YYYY-MM-DD or YYYY-MM-DD HH:MM:SS)"),
-    end: Optional[str] = Query(None, description="End date (YYYY-MM-DD or YYYY-MM-DD HH:MM:SS). Defaults to now.")
+    end: Optional[str] = Query(None, description="End date (YYYY-MM-DD or YYYY-MM-DD HH:MM:SS). Defaults to now."),
+    principal: MarketPrincipal = Depends(rate_limited_principal),
 ):
+    _require_guest_timeframe(principal, timeframe)
     # İstemciden gelen boş dizgileri işle
     start = start if (start and start.strip()) else None
     end = end if (end and end.strip()) else None

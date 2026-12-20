@@ -74,6 +74,13 @@ class Settings(BaseSettings):
     # sunucu IP'sinin engellenmesine yol açabiliyor.
     MARKET_RATE_LIMIT_PER_MINUTE: int = 120
 
+    # Misafir girişi: veritabanı satırı AÇMAZ, imzalı kısa ömürlü bir token verir.
+    # Misafirler paylaşılan sağlayıcı kotasını tükettiği için sınır IP başına ve
+    # normal kullanıcıdan daha dardır.
+    GUEST_TOKEN_EXPIRE_HOURS: int = 24
+    GUEST_RATE_LIMIT_PER_MINUTE: int = 40
+    GUEST_MAX_QUOTE_SYMBOLS: int = 3
+
     # Gece yarısı piyasa verisi güncelleme işi. Testlerde ve CI'da kapatılabilsin
     # diye ayar: eskiden `import main` yapan her süreç arkada bir zamanlayıcı
     # thread'i bırakıyordu. Birden fazla uvicorn worker'a geçilirse de yalnızca

@@ -1,5 +1,6 @@
 import hmac
 import logging
+import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status, Response, Request
@@ -11,7 +12,13 @@ from google.auth.transport import requests as google_requests
 
 from app.database.postgres import get_db
 from app.database.models import User
-from app.auth.jwt import create_access_token, create_refresh_token, decode_token
+from app.auth.jwt import (
+    GUEST_SUB_PREFIX,
+    create_access_token,
+    create_guest_token,
+    create_refresh_token,
+    decode_token,
+)
 from app.auth.dependencies import (
     get_current_user,
     get_current_user_optional,
@@ -63,6 +70,9 @@ class UserResponse(BaseModel):
     # sunucuda ADMIN_EMAILS ile kontrol edilir; bu alan yalnızca görsel bir
     # ipucudur ve istemcide değiştirilmesi hiçbir erişim kazandırmaz.
     is_admin: bool = False
+    # Misafir oturumu: arayüz kilitli bölümleri ve zaman dilimlerini buna göre
+    # gösterir. Asıl kısıt sunucuda token tipiyle uygulanır.
+    is_guest: bool = False
 
     class Config:
         from_attributes = True
@@ -218,6 +228,34 @@ def google_auth(
         access_token=access_token,
         token_type="bearer",
         user=build_user_response(user)
+    )
+
+
+@router.post("/guest", response_model=TokenResponse)
+def guest_auth(request: Request):
+    """Misafir oturumu açar: veritabanına HİÇBİR ŞEY yazmaz.
+
+    Dönen token yalnızca piyasa uçlarında (grafik verisi, sembol arama, en
+    fazla birkaç sembollük fiyat) geçerlidir; refresh token verilmez, süresi
+    dolunca misafir yeniden "Misafir olarak dene" der. Herkese açık bir uç
+    olduğu için IP başına sınırlıdır.
+    """
+    _auth_rate_limiter.check(f"guest:{_client_ip(request)}")
+    guest_id = uuid.uuid4().hex
+    access_token = create_guest_token(guest_id)
+    return TokenResponse(
+        access_token=access_token,
+        token_type="bearer",
+        user=UserResponse(
+            id=f"{GUEST_SUB_PREFIX}{guest_id}",
+            email="",
+            name="Misafir",
+            avatar_url=None,
+            initial_balance=0.0,
+            currency="USD",
+            is_admin=False,
+            is_guest=True,
+        ),
     )
 
 

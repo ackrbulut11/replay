@@ -11,7 +11,7 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import MarketPrincipal, get_current_user, get_market_principal
 from app.data.providers import binance as binance_mod
 from app.data.providers.base import SymbolNotFoundError
 from app.database.models import User
@@ -57,10 +57,13 @@ class TestApiMapsTo404(unittest.TestCase):
         from main import app
 
         self.app = app
+        app.dependency_overrides[get_market_principal] = lambda: MarketPrincipal(id="snf-user", is_guest=False)
+        # /patterns gibi piyasa dışı uçlar hâlâ gerçek kullanıcı ister.
         app.dependency_overrides[get_current_user] = lambda: User(id="snf-user", email="s@example.com")
         self.client = TestClient(app)
 
     def tearDown(self):
+        self.app.dependency_overrides.pop(get_market_principal, None)
         self.app.dependency_overrides.pop(get_current_user, None)
 
     def _assert_404(self, r):

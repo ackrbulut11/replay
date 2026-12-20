@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.database.postgres import get_db
 from app.database.models import User
-from app.auth.jwt import decode_token
+from app.auth.jwt import GUEST_SUB_PREFIX, GUEST_TOKEN_TYPE, decode_token
 
 security = HTTPBearer(auto_error=False)
 
@@ -64,6 +66,35 @@ def get_current_user_optional(
         return user
     except Exception:
         return None
+
+
+@dataclass(frozen=True)
+class MarketPrincipal:
+    """Piyasa uçlarına erişen kimlik: gerçek kullanıcı ya da misafir."""
+
+    id: str
+    is_guest: bool
+
+
+def get_market_principal(
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+) -> MarketPrincipal:
+    """Piyasa uçları için kullanıcıyı VEYA misafiri kabul eder.
+
+    Misafir token'ı (`type=guest`) yalnızca burada geçerlidir; `get_current_user`
+    onu 401 ile reddeder. Bu yüzden başka hiçbir uç misafire açılmaz.
+    """
+    if credentials:
+        payload = decode_token(credentials.credentials)
+        if (
+            payload is not None
+            and payload.get("type") == GUEST_TOKEN_TYPE
+            and str(payload.get("sub", "")).startswith(GUEST_SUB_PREFIX)
+        ):
+            return MarketPrincipal(id=str(payload["sub"]), is_guest=True)
+    user = get_current_user(credentials, db)
+    return MarketPrincipal(id=user.id, is_guest=False)
 
 
 def is_user_admin(user: User) -> bool:

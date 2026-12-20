@@ -15,13 +15,12 @@ from fastapi.testclient import TestClient
 
 import main
 from app.api.routes import market as market_route
-from app.auth.dependencies import get_current_user
-from app.database.models import User
+from app.auth.dependencies import MarketPrincipal, get_market_principal
 
 client = TestClient(main.app)
 
 # Kimlik dogrulamasi disindaki davranisi test etmek icin sahte kullanici.
-_FAKE_USER = User(id="market-test-user", email="market@example.com", name="Market")
+_FAKE_USER = MarketPrincipal(id="market-test-user", is_guest=False)
 
 PROTECTED_PATHS = [
     "/api/market/symbols",
@@ -50,7 +49,7 @@ class TestMarketAuth(unittest.TestCase):
                 )
 
     def test_authenticated_request_is_allowed(self):
-        main.app.dependency_overrides[get_current_user] = lambda: _FAKE_USER
+        main.app.dependency_overrides[get_market_principal] = lambda: _FAKE_USER
         # Aga cikmayan uc: sembol katalogu bellekten donuyor.
         response = client.get("/api/market/symbols")
         self.assertEqual(response.status_code, 200)
@@ -60,7 +59,7 @@ class TestMarketAuth(unittest.TestCase):
 class TestMarketRateLimit(unittest.TestCase):
     def setUp(self) -> None:
         market_route._rate_limiter.reset()
-        main.app.dependency_overrides[get_current_user] = lambda: _FAKE_USER
+        main.app.dependency_overrides[get_market_principal] = lambda: _FAKE_USER
 
     def tearDown(self) -> None:
         main.app.dependency_overrides.clear()
@@ -82,7 +81,7 @@ class TestQuoteFailureCache(unittest.TestCase):
     def setUp(self) -> None:
         market_route._rate_limiter.reset()
         market_route._quote_failures.clear()
-        main.app.dependency_overrides[get_current_user] = lambda: _FAKE_USER
+        main.app.dependency_overrides[get_market_principal] = lambda: _FAKE_USER
 
     def tearDown(self) -> None:
         main.app.dependency_overrides.clear()

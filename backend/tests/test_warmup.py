@@ -21,7 +21,7 @@ from sqlalchemy.pool import StaticPool
 
 import main
 from app.api.routes import market as market_route
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import MarketPrincipal, get_market_principal
 from app.core.config import settings
 from app.data import warmup
 from app.data.warmup import (
@@ -62,7 +62,7 @@ class TestDefaultHistoryStart(unittest.TestCase):
             captured.update(kwargs)
             return pd.DataFrame(columns=["timestamp", "open", "high", "low", "close", "volume"])
 
-        main.app.dependency_overrides[get_current_user] = lambda: User(id="w", email="w@example.com", name="W")
+        main.app.dependency_overrides[get_market_principal] = lambda: MarketPrincipal(id="w", is_guest=False)
         market_route._rate_limiter.reset()
         try:
             with mock.patch.object(market_route.loader, "load_data", side_effect=fake_load):

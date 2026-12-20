@@ -62,23 +62,6 @@ export default function ReplayControls({
        telefonda şeridin sağ ucu (mum sayacı, çıkış) ekranın dışında
        kalıyordu. Sarmalanan satırlar ortalanır. */
     <div className="flex max-w-full flex-wrap items-center justify-center gap-0.5 bg-canvas border border-white/[0.1] rounded-lg px-1.5 py-1 shadow-2xl backdrop-blur-md text-content-strong animate-fadeIn select-none">
-      {/* Durum noktası — "REPLAY ENGINE" başlığının yerini tutar. */}
-      <span
-        className="relative flex h-1.5 w-1.5 mx-1"
-        title={isPlaying ? 'Replay oynatılıyor' : 'Replay duraklatıldı'}
-      >
-        <span
-          className={`animate-ping absolute inline-flex h-full w-full rounded-full ${
-            isPlaying ? 'bg-accent-400' : 'bg-warn-400'
-          } opacity-75`}
-        />
-        <span
-          className={`relative inline-flex rounded-full h-1.5 w-1.5 ${
-            isPlaying ? 'bg-accent-400' : 'bg-warn-400'
-          }`}
-        />
-      </span>
-
       {/* Mum Kes */}
       <button
         onClick={onStartSelection}

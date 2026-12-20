@@ -90,14 +90,6 @@ function RightActionBar(_props: RightActionBarProps) {
           </button>
         </div>
       </div>
-
-      {/* Bottom status dot */}
-      <div className="flex flex-col items-center gap-2">
-        <div
-          className={`w-2 h-2 rounded-full transition-colors ${state.isOpen ? 'bg-accent-400 animate-pulse' : 'bg-ink-650'}`}
-          title={state.isOpen ? 'Panel Açık' : 'Panel Kapalı'}
-        />
-      </div>
     </div>
   );
 }

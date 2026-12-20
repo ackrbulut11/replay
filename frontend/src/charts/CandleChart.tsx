@@ -125,6 +125,12 @@ import type { IndicatorSettingsMap } from '../store/chartSettingsStore';
 import IndicatorSettingsModal from './IndicatorSettingsModal';
 import CompareSettingsModal from './CompareSettingsModal';
 import { formatPercent } from '../utils/format';
+import { useAuth } from '../context/AuthContext';
+import { guestPromptStore } from '../store/guestPromptStore';
+import { isGuestTimeframe } from '../components/guest/guestAccess';
+
+/** Zaman dilimi seçicisindeki sıra. */
+const CHART_TIMEFRAMES = ['1m', '5m', '15m', '1h', '4h', '1d', '1w', '1mo'] as const;
 
 
 
@@ -728,6 +734,7 @@ export default function CandleChart({
 
   // --- REPLAY ENGINE STATE & HANDLERS ---
   const [replayState, setReplayState] = useReplayStore();
+  const { isGuest } = useAuth();
 
   const isSelectingCutoffRef = useRef(false);
   isSelectingCutoffRef.current = replayState.isSelectingCutoff;
@@ -767,9 +774,15 @@ export default function CandleChart({
   // pencere boş döner ve App.tsx hata mesajını gösterir.
   const handleTimeframeChange = useCallback(
     (nextTimeframe: string) => {
+      // Misafir kilitli dilimi seçebiliyor (listeden görsün diye gizlenmedi)
+      // ama grafik değişmez; neyin kapalı olduğunu şerit söyler.
+      if (isGuest && !isGuestTimeframe(nextTimeframe)) {
+        guestPromptStore.open('timeframe');
+        return;
+      }
       setTimeframe(nextTimeframe);
     },
-    [setTimeframe]
+    [setTimeframe, isGuest]
   );
 
   const fullDataRef = useRef<CandleData[]>(data);
@@ -2026,6 +2039,9 @@ export default function CandleChart({
             target_type: 'price',
             condition,
             threshold_value: targetPrice,
+          }).catch(() => {
+            // Misafirde reddedilir ve uyarı şeridi açılır; başka hata
+            // createAlert içinde zaten loglanıyor.
           });
         }
       }
@@ -3024,14 +3040,18 @@ export default function CandleChart({
                  yüksekliğini değiştirmez, yalnızca hedefi büyütür. */
               className="bg-transparent border-none outline-none text-xs font-medium text-content cursor-pointer focus:ring-0 touch:py-1.5"
             >
-              <option value="1m" className="bg-canvas text-content-strong">1m</option>
-              <option value="5m" className="bg-canvas text-content-strong">5m</option>
-              <option value="15m" className="bg-canvas text-content-strong">15m</option>
-              <option value="1h" className="bg-canvas text-content-strong">1h</option>
-              <option value="4h" className="bg-canvas text-content-strong">4h</option>
-              <option value="1d" className="bg-canvas text-content-strong">1d</option>
-              <option value="1w" className="bg-canvas text-content-strong">1w</option>
-              <option value="1mo" className="bg-canvas text-content-strong">1mo</option>
+              {CHART_TIMEFRAMES.map((tf) => {
+                const locked = isGuest && !isGuestTimeframe(tf);
+                return (
+                  <option
+                    key={tf}
+                    value={tf}
+                    className={`bg-canvas ${locked ? 'text-content-faint' : 'text-content-strong'}`}
+                  >
+                    {locked ? `${tf} · üyelere açık` : tf}
+                  </option>
+                );
+              })}
             </select>
           </div>
 

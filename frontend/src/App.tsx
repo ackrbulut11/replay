@@ -114,6 +114,19 @@ const PENDING_TABS: Record<string, { title: string; body: string }> = {
   },
 };
 
+const TIMEFRAME_STORAGE_KEY = 'replay:last-timeframe';
+const SAVED_TIMEFRAMES = ['1m', '5m', '15m', '1h', '4h', '1d', '1w', '1mo'];
+
+function readSavedTimeframe(): string {
+  try {
+    const saved = localStorage.getItem(TIMEFRAME_STORAGE_KEY);
+    if (saved && SAVED_TIMEFRAMES.includes(saved)) return saved;
+  } catch {
+    /* depolama kapalı */
+  }
+  return '1d';
+}
+
 /**
  * Bir mumun zamanını kullanıcıya yazdırır.
  *
@@ -166,7 +179,15 @@ function MainApp() {
 
   const [provider, setProvider] = useState('binance');
   const [symbol, setSymbol] = useState('BTCUSDT');
-  const [timeframe, setTimeframe] = useState('1d');
+  // Son kullanılan zaman dilimi hatırlanır; kayıt yoksa/geçersizse '1d'.
+  const [timeframe, setTimeframe] = useState(readSavedTimeframe);
+  useEffect(() => {
+    try {
+      localStorage.setItem(TIMEFRAME_STORAGE_KEY, timeframe);
+    } catch {
+      /* depolama kapalı olabilir; tercih kaydedilemese de grafik çalışır */
+    }
+  }, [timeframe]);
   const [start, setStart] = useState('');
   const [end, setEnd] = useState('');
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);

@@ -3,7 +3,7 @@ import { useVisibleInterval } from '../../hooks/useVisibleInterval';
 import { usePanelResize } from '../../hooks/usePanelResize';
 import {
   Plus, RefreshCw, ChevronDown, Flag,
-  Sparkles, ArrowUpDown, GripVertical, StickyNote, X, Lock, LogIn,
+  Sparkles, ArrowUpDown, GripVertical, StickyNote, X, Lock,
 } from 'lucide-react';
 import {
   DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent,
@@ -18,7 +18,6 @@ import {
 } from '../../store/watchlistStore';
 import WatchlistContextMenu, { ContextMenuTarget } from './WatchlistContextMenu';
 import { formatPercent } from '../../utils/format';
-import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { GUEST_MAX_WATCHLIST } from '../guest/guestAccess';
 
@@ -220,8 +219,6 @@ function WatchlistPanel({
 }: WatchlistPanelProps) {
   const [state] = useWatchlistStore();
   const { isGuest } = useAuth();
-  const navigate = useNavigate();
-  const location = useLocation();
   const [isListDropdownOpen, setIsListDropdownOpen] = useState(false);
   const [isNewListModalOpen, setIsNewListModalOpen] = useState(false);
   const [newListName, setNewListName] = useState('');
@@ -584,7 +581,8 @@ function WatchlistPanel({
 
         {/* Misafir: listenin altındaki boşluk "neden yalnızca 3?" sorusunu
             cevaplar. Sınıra çarpmayı beklemeden görünür; satırlarla aynı
-            kapta durur ki liste uzadıkça aşağı kaysın. */}
+            kapta durur ki liste uzadıkça aşağı kaysın. Bilerek yalnızca
+            metin: giriş düğmesi kenar çubuğunda zaten var. */}
         {isGuest && items.length > 0 && (
           <div className="!border-t-0 flex flex-col items-center px-5 pb-6 pt-10 text-center">
             <Lock className="h-4 w-4 text-content-faint" strokeWidth={1.75} aria-hidden />
@@ -595,14 +593,6 @@ function WatchlistPanel({
               Misafir olarak {GUEST_MAX_WATCHLIST} favori tutabilirsin. Hesabınla sınır kalkar, bu
               semboller de hesabına taşınır.
             </p>
-            <button
-              type="button"
-              onClick={() => navigate('/login', { state: { from: location.pathname } })}
-              className="mt-4 inline-flex h-8 items-center gap-1.5 rounded-md bg-accent-600 px-3 text-xs font-medium text-ink-950 transition-colors ease-out hover:bg-accent-400"
-            >
-              <LogIn className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
-              Google ile giriş yap
-            </button>
           </div>
         )}
       </div>

@@ -3,7 +3,7 @@ import { useVisibleInterval } from '../../hooks/useVisibleInterval';
 import { usePanelResize } from '../../hooks/usePanelResize';
 import {
   Plus, RefreshCw, ChevronDown, Flag,
-  Sparkles, ArrowUpDown, GripVertical, StickyNote, X,
+  Sparkles, ArrowUpDown, GripVertical, StickyNote, X, Lock, LogIn,
 } from 'lucide-react';
 import {
   DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent,
@@ -18,6 +18,9 @@ import {
 } from '../../store/watchlistStore';
 import WatchlistContextMenu, { ContextMenuTarget } from './WatchlistContextMenu';
 import { formatPercent } from '../../utils/format';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext';
+import { GUEST_MAX_WATCHLIST } from '../guest/guestAccess';
 
 /**
  * Sağlayıcıya göre varsayılan bayrak rengi — sembol işaretli DEĞİLKEN kullanılır.
@@ -216,6 +219,9 @@ function WatchlistPanel({
   onOpenSearchModal,
 }: WatchlistPanelProps) {
   const [state] = useWatchlistStore();
+  const { isGuest } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
   const [isListDropdownOpen, setIsListDropdownOpen] = useState(false);
   const [isNewListModalOpen, setIsNewListModalOpen] = useState(false);
   const [newListName, setNewListName] = useState('');
@@ -575,11 +581,35 @@ function WatchlistPanel({
             </SortableContext>
           </DndContext>
         )}
+
+        {/* Misafir: listenin altındaki boşluk "neden yalnızca 3?" sorusunu
+            cevaplar. Sınıra çarpmayı beklemeden görünür; satırlarla aynı
+            kapta durur ki liste uzadıkça aşağı kaysın. */}
+        {isGuest && items.length > 0 && (
+          <div className="!border-t-0 flex flex-col items-center px-5 pb-6 pt-10 text-center">
+            <Lock className="h-4 w-4 text-content-faint" strokeWidth={1.75} aria-hidden />
+            <p className="mt-3 text-sm font-medium text-content-strong [text-wrap:balance]">
+              Daha fazla sembol eklemek için giriş yap
+            </p>
+            <p className="mt-1.5 max-w-[30ch] text-xs leading-relaxed text-content-faint">
+              Misafir olarak {GUEST_MAX_WATCHLIST} favori tutabilirsin. Hesabınla sınır kalkar, bu
+              semboller de hesabına taşınır.
+            </p>
+            <button
+              type="button"
+              onClick={() => navigate('/login', { state: { from: location.pathname } })}
+              className="mt-4 inline-flex h-8 items-center gap-1.5 rounded-md bg-accent-600 px-3 text-xs font-medium text-ink-950 transition-colors ease-out hover:bg-accent-400"
+            >
+              <LogIn className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
+              Google ile giriş yap
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Footer */}
       <div className="px-3 py-2 bg-canvas border-t border-line flex items-center justify-between text-2xs text-content-faint select-none">
-        <span>{symbolCount} Sembol</span>
+        <span>{isGuest ? `${symbolCount} / ${GUEST_MAX_WATCHLIST} Sembol` : `${symbolCount} Sembol`}</span>
         <button
           onClick={onOpenSearchModal}
           className="text-xs font-medium text-accent-400 hover:text-accent-300 transition"

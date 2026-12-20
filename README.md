@@ -16,10 +16,6 @@
 
 ![Grafik](docs/screenshots/chart.png)
 
-**Market Replay — geçmiş mumlar üzerinde sanal Long/Short işlem**
-
-![Replay](docs/screenshots/replay.png)
-
 **Strateji editörü ve test sonuçları (JSON kural motoru)**
 
 ![Strateji](docs/screenshots/strategy.png)

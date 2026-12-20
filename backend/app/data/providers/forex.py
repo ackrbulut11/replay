@@ -1,7 +1,7 @@
 import requests
 import pandas as pd
 from datetime import datetime, timedelta
-from .base import IDataProvider
+from .base import IDataProvider, drop_partial_period_rows
 from . import twelvedata
 from app.utils.time import utc_now
 
@@ -127,6 +127,8 @@ class ForexProvider(IDataProvider):
             for col in ['open', 'high', 'low', 'close']:
                 df[col] = df[col].astype(float)
             df = df.reset_index(drop=True)
+            # Yahoo'nun 1wk/1mo sonuna eklediği "son gün" satırı (bkz. base.py).
+            df = drop_partial_period_rows(df, timeframe)
         else:
             df = pd.DataFrame(columns=['timestamp', 'open', 'high', 'low', 'close', 'volume'])
 

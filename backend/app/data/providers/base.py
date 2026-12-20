@@ -16,6 +16,46 @@ class SymbolNotFoundError(RuntimeError):
     kod değişmeden çalışır.
     """
 
+# Aynı dönemin iki satırı arasında olabilecek en kısa aralığın altı. Haftalık
+# mumlar tam 7, aylıklar 28–31 gün arayla etiketlenir; bundan yakın bir satır
+# yeni bir dönem olamaz.
+_MIN_PERIOD_GAP = {
+    "1w": pd.Timedelta(days=6),
+    "1mo": pd.Timedelta(days=27),
+}
+
+
+def drop_partial_period_rows(df: pd.DataFrame, timeframe: str) -> pd.DataFrame:
+    """Haftalık/aylık seride dönem başı olmayan "son gün" satırlarını atar.
+
+    Yahoo 1wk/1mo yanıtının sonuna, içinde bulunulan dönemin satırına EK
+    olarak son işlem gününün kendi zaman damgasıyla bir satır daha koyuyor
+    (ör. AAPL 1mo: 2026-12-01 ayın toplamı, 2026-12-18 yalnızca o günün
+    OHLC'si). Grafikte bu, aylık serinin sonunda 1 günlük bir mum olarak
+    görünüyordu; parquet'e yazıldığı için de sonraki güncellemelerde serinin
+    ortasında birikiyordu. Dönemin gerçek satırı (önceki satır) korunur.
+
+    Dönem başlangıcı takvimden hesaplanmaz, önceki satıra uzaklıkla bakılır:
+    BIST mumları İstanbul gece yarısında açıldığı için UTC'de bir gün geriye
+    (Pazar / ayın son günü) düşüyor; takvim anahtarı onları yanlış döneme atardı.
+    """
+    min_gap = _MIN_PERIOD_GAP.get(timeframe)
+    if min_gap is None or len(df) < 2:
+        return df
+    timestamps = pd.to_datetime(df["timestamp"]).tolist()
+    keep = [True]
+    last_kept = timestamps[0]
+    for ts in timestamps[1:]:
+        if ts - last_kept < min_gap:
+            keep.append(False)
+        else:
+            keep.append(True)
+            last_kept = ts
+    if all(keep):
+        return df
+    return df[keep].reset_index(drop=True)
+
+
 class IDataProvider(ABC):
     @abstractmethod
     def fetch_ohlcv(

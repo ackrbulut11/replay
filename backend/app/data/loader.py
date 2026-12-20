@@ -13,6 +13,7 @@ from urllib.parse import quote
 from ..core.config import settings
 from ..core.perf import note_cache_hit, timed_provider_call
 from app.utils.time import utc_now
+from .providers.base import drop_partial_period_rows
 from .providers.binance import BinanceProvider
 from .providers.nasdaq import NasdaqProvider
 from .providers.bist import BistProvider
@@ -1034,6 +1035,9 @@ class DataLoader:
 
         df.sort_values("timestamp", inplace=True)
         df.reset_index(drop=True, inplace=True)
+        # Eski sürümün parquet'e yazdığı Yahoo "son gün" satırları da okurken
+        # temizlensin (bkz. `drop_partial_period_rows`).
+        df = drop_partial_period_rows(df, timeframe)
 
         price_columns = ["open", "high", "low", "close"]
         if not all(column in df.columns for column in price_columns):

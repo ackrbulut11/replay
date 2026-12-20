@@ -1145,14 +1145,18 @@ export class DrawingsPrimitive implements ISeriesPrimitiveBase<SeriesAttachedPar
    * EKSTRAPOLE eder (eski davranışla aynı sonucu verir).
    */
   private _logicalIndexForTime(time: number, candles: CandleData[]): number {
-    const step = this._barStep(candles);
     const lastIdx = candles.length - 1;
+    // Dizinin DIŞINA ekstrapolasyon, fare→zaman dönüşümüyle (CandleChart
+    // `getPointFromPixel`: son iki mumun farkı) AYNI adımı kullanmalı; aksi
+    // halde 1mo'da (28/30/31 gün) fare ile çizilen nokta birebir altında durmaz.
+    const lastGap = lastIdx > 0 ? candles[lastIdx].time - candles[lastIdx - 1].time : 0;
+    const edgeStep = lastGap > 0 ? lastGap : this._barStep(candles);
 
     if (time <= candles[0].time) {
-      return -((candles[0].time - time) / step);
+      return -((candles[0].time - time) / edgeStep);
     }
     if (time >= candles[lastIdx].time) {
-      return lastIdx + (time - candles[lastIdx].time) / step;
+      return lastIdx + (time - candles[lastIdx].time) / edgeStep;
     }
 
     let lo = 0;
@@ -1166,6 +1170,30 @@ export class DrawingsPrimitive implements ISeriesPrimitiveBase<SeriesAttachedPar
     return lo + frac * (hi - lo);
   }
 
+  /**
+   * Mantıksal indeksi piksele çevirir; KESİRLİ indekslerde de doğru çalışır.
+   *
+   * Neden gerekli: `timeScale().logicalToCoordinate()` son mumun ötesindeki
+   * kesirli indekslerde `null` yerine `0` döndürüyordu. `0` geçerli bir
+   * koordinat sayıldığından, sağdaki boş alana (gelecek) konan nokta ekranın en
+   * soluna düşüyordu. Bu yalnızca 1w/1mo'da görünüyordu: hafta/ay uzunlukları
+   * en küçük adıma (28 gün) tam bölünmediği için gelecek indeks kesirli çıkar;
+   * 1g'de hep tam sayıydı. Çözüm: komşu iki TAM indeksin koordinatı arasında
+   * doğrusal enterpolasyon.
+   */
+  private _logicalToX(logical: number): number | null {
+    const ts = this._chart?.timeScale();
+    if (!ts || !isFinite(logical)) return null;
+    const lo = Math.floor(logical);
+    const x0 = ts.logicalToCoordinate(lo as Logical);
+    if (x0 === null) return null;
+    const frac = logical - lo;
+    if (frac === 0) return x0;
+    const x1 = ts.logicalToCoordinate((lo + 1) as Logical);
+    if (x1 === null) return x0;
+    return x0 + (x1 - x0) * frac;
+  }
+
   pointToPixel(time: number, price: number): PixelPoint | null {
     if (!this._chart || !this._series) return null;
     const y = this._series.priceToCoordinate(price);
@@ -1173,12 +1201,12 @@ export class DrawingsPrimitive implements ISeriesPrimitiveBase<SeriesAttachedPar
 
     // Çizimler zamanı unix saniye olarak tutuyor; lightweight-charts'ın
     // `Time` birleşiminde bu `UTCTimestamp` dalıdır.
-    let x = this._chart.timeScale().timeToCoordinate(time as UTCTimestamp);
+    let x: number | null = this._chart.timeScale().timeToCoordinate(time as UTCTimestamp);
     if (x === null) {
       const candles = this._candles;
       if (candles && candles.length > 0) {
         const targetLogical = this._logicalIndexForTime(time, candles);
-        x = this._chart.timeScale().logicalToCoordinate(targetLogical as Logical);
+        x = this._logicalToX(targetLogical);
       }
     }
 

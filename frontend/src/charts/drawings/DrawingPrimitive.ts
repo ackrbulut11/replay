@@ -1176,9 +1176,9 @@ export class DrawingsPrimitive implements ISeriesPrimitiveBase<SeriesAttachedPar
    * Neden gerekli: `timeScale().logicalToCoordinate()` son mumun ötesindeki
    * kesirli indekslerde `null` yerine `0` döndürüyordu. `0` geçerli bir
    * koordinat sayıldığından, sağdaki boş alana (gelecek) konan nokta ekranın en
-   * soluna düşüyordu. Bu yalnızca 1w/1mo'da görünüyordu: hafta/ay uzunlukları
-   * en küçük adıma (28 gün) tam bölünmediği için gelecek indeks kesirli çıkar;
-   * 1g'de hep tam sayıydı. Çözüm: komşu iki TAM indeksin koordinatı arasında
+   * soluna düşüyordu. Bu yalnızca aylıkta (1mo) görünüyordu: ay uzunlukları
+   * (28/29/30/31 gün) mum adımına tam bölünmediği için gelecek indeks kesirli
+   * çıkar; 1g ve 1w'de adım sabit olduğundan indeks hep tam sayıydı. Çözüm: komşu iki TAM indeksin koordinatı arasında
    * doğrusal enterpolasyon.
    */
   private _logicalToX(logical: number): number | null {

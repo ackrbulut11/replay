@@ -45,12 +45,71 @@ export function setSessionAccessToken(token: string | null): void {
   window.dispatchEvent(new CustomEvent(TOKEN_CHANGED_EVENT, { detail: token }));
 }
 
+// ─── Misafir oturumu ────────────────────────────────────────────────────────
+//
+// Misafir token'ı sunucuda hiçbir kayda bağlı değil ve yalnızca piyasa
+// uçlarında (grafik verisi, sembol arama, en fazla 3 sembollük fiyat) geçerli.
+// Refresh cookie'si olmadığı için sayfa yenilenince kaybolmasın diye
+// localStorage'da tutulur — gerçek kullanıcı token'ının aksine, sızsa bile
+// hiçbir kişisel veriye erişim vermez.
+
+export const GUEST_SESSION_KEY = 'replay_guest_session';
+
+let guestSession = false;
+
+export interface StoredGuestSession<U> {
+  token: string;
+  user: U;
+}
+
+export function isGuestSession(): boolean {
+  return guestSession;
+}
+
+export function startGuestSession<U>(token: string, user: U): void {
+  guestSession = true;
+  try {
+    localStorage.setItem(GUEST_SESSION_KEY, JSON.stringify({ token, user }));
+  } catch {
+    // Depolama kapalıysa oturum yalnızca bu sekmede yaşar.
+  }
+  setSessionAccessToken(token);
+}
+
+/** Kayıtlı misafir oturumunu okur; süresi dolmuşsa siler ve null döner. */
+export function readStoredGuestSession<U>(): StoredGuestSession<U> | null {
+  try {
+    const raw = localStorage.getItem(GUEST_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredGuestSession<U>;
+    if (typeof parsed?.token !== 'string' || tokenExpired(parsed.token)) {
+      localStorage.removeItem(GUEST_SESSION_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/** JWT'nin `exp` alanına bakar (imza doğrulaması sunucunun işi). */
+function tokenExpired(token: string): boolean {
+  try {
+    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return typeof payload.exp !== 'number' || payload.exp * 1000 <= Date.now();
+  } catch {
+    return true;
+  }
+}
+
 export function clearStoredSession(): void {
   sessionGeneration += 1;
   refreshController?.abort();
   refreshController = null;
   refreshInFlight = null;
   LEGACY_SESSION_KEYS.forEach((key) => localStorage.removeItem(key));
+  guestSession = false;
+  localStorage.removeItem(GUEST_SESSION_KEY);
   setSessionAccessToken(null);
   window.dispatchEvent(new Event(SESSION_CLEARED_EVENT));
 }
@@ -61,6 +120,8 @@ export function notifyUnauthorized(): void {
 }
 
 export async function refreshAccessToken(): Promise<string | null> {
+  // Misafirin refresh cookie'si yok; süresi dolan misafir yeniden başlar.
+  if (guestSession) return null;
   if (refreshInFlight) return refreshInFlight;
   const generation = sessionGeneration;
   const controller = new AbortController();

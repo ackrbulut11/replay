@@ -13,7 +13,7 @@ interface PublicOnlyRouteProps {
  * tekrar giriş akışına girmesini önler.
  */
 export const PublicOnlyRoute: React.FC<PublicOnlyRouteProps> = ({ children }) => {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isGuest, isLoading } = useAuth();
 
   if (isLoading) {
     return (
@@ -26,7 +26,9 @@ export const PublicOnlyRoute: React.FC<PublicOnlyRouteProps> = ({ children }) =>
     );
   }
 
-  if (isAuthenticated) {
+  // Misafir yönlendirilmez: kilitli bir bölümden "Giriş yap" diyerek buraya
+  // geliyor, giriş sayfasını görebilmeli.
+  if (isAuthenticated && !isGuest) {
     return <Navigate to="/app" replace />;
   }
 

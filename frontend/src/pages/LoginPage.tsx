@@ -1,8 +1,8 @@
 import React from 'react';
-import { useNavigate, Navigate, Link } from 'react-router-dom';
+import { useNavigate, useLocation, Navigate, Link } from 'react-router-dom';
 import { GoogleLogin } from '@react-oauth/google';
 import type { CredentialResponse } from '@react-oauth/google';
-import { BarChart2, Zap, ShieldCheck, TrendingUp, CheckCircle2 } from 'lucide-react';
+import { ArrowRight, BarChart2, Zap, ShieldCheck, TrendingUp, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 // Logo en fazla 36 px gösteriliyor; 1024 px'lik orijinal (324 KB) yerine
 // retina için 4 kat büyüklükte küçük kopya (orijinal assets/logo.jpg'de duruyor).
@@ -28,22 +28,53 @@ const Container: React.FC<{ children: React.ReactNode; className?: string }> = (
   <div className={`mx-auto w-full max-w-[1080px] px-6 ${className}`}>{children}</div>
 );
 
+/**
+ * Girişten sonra dönülecek yol. Yalnızca uygulama içi bir yol kabul edilir:
+ * `state.from` istemciden geldiği için dış bir adrese yönlendirme yapılamasın.
+ */
+function safeReturnPath(from: unknown): string {
+  const path =
+    typeof from === 'string'
+      ? from
+      : from && typeof from === 'object' && typeof (from as { pathname?: unknown }).pathname === 'string'
+        ? (from as { pathname: string }).pathname
+        : '';
+  return path.startsWith('/app') ? path : '/app';
+}
+
 const UP = '#3ecf8e';
 const DOWN = '#ef5f6b';
 /** Trend çizgisi ve altındaki dolgu için mavi-yeşil (teal) arası vurgu rengi. */
 const TREND = '#22b8a3';
 
 export const LoginPage: React.FC<{ onBack?: () => void }> = () => {
-  const { isAuthenticated, loginWithGoogle } = useAuth();
+  const { isAuthenticated, isGuest, loginWithGoogle, loginAsGuest } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [error, setError] = React.useState<string | null>(null);
   /** Google kimliği alındı, backend'e gönderiliyor (bkz. AuthContext.loginWithGoogle). */
   const [isSigningIn, setIsSigningIn] = React.useState(false);
+  const [isStartingGuest, setIsStartingGuest] = React.useState(false);
   const [animKey, setAnimKey] = React.useState(0);
 
-  if (isAuthenticated) {
-    return <Navigate to="/app" replace />;
+  // Misafirin kilitli bir bölümden geldiği yer: girişten sonra oraya döner.
+  const returnTo = safeReturnPath((location.state as { from?: unknown } | null)?.from);
+
+  if (isAuthenticated && !isGuest) {
+    return <Navigate to={returnTo} replace />;
   }
+
+  const handleGuest = async () => {
+    try {
+      setError(null);
+      setIsStartingGuest(true);
+      await loginAsGuest();
+      navigate('/app/chart', { replace: true });
+    } catch (err: unknown) {
+      setIsStartingGuest(false);
+      setError(errorMessage(err, 'Could not start a guest session.'));
+    }
+  };
 
   /**
    * `viaDev` yalnızca hata metnini seçmek için var.
@@ -66,7 +97,7 @@ export const LoginPage: React.FC<{ onBack?: () => void }> = () => {
       setError(null);
       setIsSigningIn(true);
       await loginWithGoogle(credentialResponse.credential);
-      navigate('/app', { replace: true });
+      navigate(returnTo, { replace: true });
     } catch (err: unknown) {
       setIsSigningIn(false);
       const raw = errorMessage(err, '');
@@ -138,6 +169,43 @@ export const LoginPage: React.FC<{ onBack?: () => void }> = () => {
               <p role="status" className="mt-3 text-sm text-content-muted">
                 Signing you in…
               </p>
+            )}
+
+            {/* Google girişi hesabı yoksa ilk girişte açar; ayrı bir kayıt
+                adımı yok. Misafir girişi ikincil: kayıt duvarı olmadan
+                grafiğe bakmak isteyen için. Misafirken buraya gelen kişiye
+                tekrar sunulmaz, o zaten misafir. */}
+            <p className="mt-3 max-w-[380px] text-xs leading-relaxed text-content-faint">
+              No account yet? Signing in with Google creates one.
+            </p>
+            {!isGuest && (
+              <button
+                type="button"
+                onClick={handleGuest}
+                disabled={isStartingGuest || isSigningIn}
+                className="group mt-6 inline-flex items-center gap-1.5 text-sm text-content-muted underline decoration-line-strong underline-offset-4 transition-colors ease-out hover:text-content-strong hover:decoration-accent-400 disabled:cursor-wait disabled:opacity-60"
+              >
+                {isStartingGuest ? 'Opening the chart…' : 'Continue as guest'}
+                <ArrowRight
+                  size={14}
+                  strokeWidth={1.75}
+                  className="transition-transform ease-out group-hover:translate-x-0.5"
+                  aria-hidden
+                />
+              </button>
+            )}
+            {!isGuest && (
+              <p className="mt-1.5 max-w-[380px] text-xs leading-relaxed text-content-faint">
+                Charts, indicators and drawing tools on 1h, 4h and 1D. Nothing is saved to an account.
+              </p>
+            )}
+            {isGuest && (
+              <Link
+                to="/app/chart"
+                className="mt-6 inline-flex items-center gap-1.5 text-sm text-content-muted underline decoration-line-strong underline-offset-4 transition-colors ease-out hover:text-content-strong hover:decoration-accent-400"
+              >
+                Back to the chart
+              </Link>
             )}
 
             {/* Yalnızca yerel geliştirme derlemesinde görünür (import.meta.env.DEV).

@@ -1,4 +1,11 @@
-import { getAccessToken, notifyUnauthorized, refreshAccessToken, getSessionGeneration, assertSessionGeneration } from '../auth/authSession';
+import {
+  getAccessToken,
+  notifyUnauthorized,
+  refreshAccessToken,
+  getSessionGeneration,
+  assertSessionGeneration,
+  isGuestSession,
+} from '../auth/authSession';
 import { logEvent } from './eventLog';
 import type { ErrorSource } from '../types/async';
 
@@ -27,6 +34,21 @@ export const fetchWithAuth = async (url: string, options: RequestInit = {}, toke
   const fullUrl = url.startsWith('http') ? url : `${API_BASE_URL}${url.startsWith('/') ? '' : '/'}${url}`;
   return fetch(fullUrl, updatedOptions);
 };
+
+/** Misafir oturumunda yalnızca bu önekteki uçlara istek gider. */
+const GUEST_ALLOWED_PREFIX = `${API_BASE_URL}/market/`;
+
+function isGuestAllowedUrl(url: string): boolean {
+  return url.startsWith(GUEST_ALLOWED_PREFIX);
+}
+
+/** Misafirin erişemediği bir uca istek atılmak istendi (istek gönderilmedi). */
+export class GuestRestrictedError extends Error {
+  constructor() {
+    super('Bu özellik için giriş yapmanız gerekiyor.');
+    this.name = 'GuestRestrictedError';
+  }
+}
 
 /** HTTP durum kodunu taşıyan API hatası — çağıran taraf geçici hataları ayırt edebilsin. */
 export class ApiError extends Error {
@@ -155,6 +177,12 @@ async function fetchOrThrow(url: string, init: RequestInit): Promise<Response> {
  * aksi halde istek token'sız gider ve 401 alır.
  */
 export async function apiRequest<T>(url: string, options: RequestInit = {}): Promise<T> {
+  // Misafir token'ı yalnızca piyasa uçlarında geçerli. Başka bir uca gitseydi
+  // 401 alır ve `notifyUnauthorized` misafiri oturumdan atardı; istek hiç
+  // gönderilmez. Arayüz bu durumları zaten kilitli gösterir — bu bir emniyet.
+  if (isGuestSession() && !isGuestAllowedUrl(url)) {
+    throw new GuestRestrictedError();
+  }
   const generation = getSessionGeneration();
   const token = getAccessToken();
 

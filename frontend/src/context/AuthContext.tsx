@@ -4,7 +4,10 @@ import {
   getAccessToken,
   getSessionGeneration,
   assertSessionGeneration,
+  isGuestSession,
+  readStoredGuestSession,
   refreshAccessToken,
+  startGuestSession,
   setSessionAccessToken,
   TOKEN_CHANGED_EVENT,
   UNAUTHORIZED_EVENT,
@@ -19,14 +22,19 @@ export interface User {
   currency: string;
   /** Sunucudaki ADMIN_EMAILS listesine göre hesaplanır; yalnızca arayüz ipucudur. */
   is_admin?: boolean;
+  /** Misafir oturumu: yalnızca grafik, gösterge ve çizim açık (bkz. guestAccess.ts). */
+  is_guest?: boolean;
 }
 
 interface AuthContextType {
   user: User | null;
   accessToken: string | null;
+  /** Uygulamaya girebilir mi — misafir de dahil. */
   isAuthenticated: boolean;
+  isGuest: boolean;
   isLoading: boolean;
   loginWithGoogle: (credential: string) => Promise<void>;
+  loginAsGuest: () => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -38,6 +46,9 @@ const API_BASE_URL = '/api';
 const SERVER_UNREACHABLE_MESSAGE =
   'Google sign-in worked, but the REPLAY server is not responding right now. ' +
   'It may be starting up — please try again in a minute.';
+
+const GUEST_UNREACHABLE_MESSAGE =
+  'The REPLAY server is not responding right now. It may be starting up — please try again in a minute.';
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
@@ -78,6 +89,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         const token = await refreshAccessToken();
         assertSessionGeneration(generation);
+        if (!token) {
+          // Gerçek oturum yoksa süresi dolmamış bir misafir oturumu var mı?
+          const guest = readStoredGuestSession<User>();
+          if (guest) {
+            startGuestSession(guest.token, guest.user);
+            setUser(guest.user);
+          }
+        }
         if (token) {
           const userRes = await fetch(`${API_BASE_URL}/auth/me`, {
             headers: { 'Authorization': `Bearer ${token}` },
@@ -153,10 +172,43 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(data.user);
   };
 
+  /**
+   * Misafir oturumu açar. Sunucu hiçbir kayıt tutmaz; token yalnızca piyasa
+   * uçlarında geçerlidir ve 24 saat sonra düşer.
+   */
+  const loginAsGuest = async () => {
+    clearSession();
+    const generation = getSessionGeneration();
+    let res: Response;
+    try {
+      res = await fetch(`${API_BASE_URL}/auth/guest`, { method: 'POST' });
+    } catch {
+      throw new Error(GUEST_UNREACHABLE_MESSAGE);
+    }
+    if (!res.ok) {
+      let detail = '';
+      try {
+        detail = (await res.json())?.detail ?? '';
+      } catch {
+        detail = '';
+      }
+      throw new Error(
+        res.status >= 500 ? `${GUEST_UNREACHABLE_MESSAGE} (HTTP ${res.status})` : detail || `HTTP ${res.status}`
+      );
+    }
+    const data = await res.json();
+    assertSessionGeneration(generation);
+    startGuestSession(data.access_token, data.user);
+    setUser(data.user);
+  };
+
   const logout = async () => {
+    const wasGuest = isGuestSession();
     const token = getAccessToken();
     clearSession();
     setIsLoading(false);
+    // Misafirin sunucuda kapatılacak bir oturumu yok.
+    if (wasGuest) return;
     try {
       await fetch(`${API_BASE_URL}/auth/logout`, {
         method: 'POST',
@@ -176,8 +228,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         user,
         accessToken,
         isAuthenticated: !!accessToken && !!user,
+        isGuest: !!user?.is_guest,
         isLoading,
         loginWithGoogle,
+        loginAsGuest,
         logout
       }}
     >

@@ -109,8 +109,8 @@ const PENDING_TABS: Record<string, { title: string; body: string }> = {
     body: 'Tüm listeyi tek kuralla taramak için şimdilik Strateji Motoru içindeki toplu tarama sekmesini kullanabilirsiniz.',
   },
   backtest: {
-    title: 'Backtest raporları hazırlanıyor',
-    body: 'Özkaynak eğrisi ve drawdown grafikleri bu sekmeye gelecek. Bir kuralın geçmiş performansını bugün Strateji Motoru üzerinden ölçebilirsiniz.',
+    title: 'Backtest, Strateji Motoru içinde',
+    body: 'Bir stratejiyi seçip test edin: bakiye eğrisi ve Monte Carlo sonuç panelinde, parametre taraması ve yürüyen pencere testi Optimizasyon sekmesinde.',
   },
 };
 

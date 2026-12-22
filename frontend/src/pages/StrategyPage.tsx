@@ -13,10 +13,12 @@ import {
   Layers,
   BarChart3,
   GripHorizontal,
+  SlidersHorizontal,
 } from 'lucide-react';
 import StrategyList from '../strategy/StrategyList';
 import StrategyBuilder from '../strategy/StrategyBuilder';
 import BatchScannerTab from '../strategy/BatchScannerTab';
+import OptimizerTab from '../strategy/OptimizerTab';
 import EvaluationResultView, { EvaluationRunningView } from '../strategy/EvaluationResultView';
 import ErrorBoundary from '../components/ErrorBoundary';
 import { DelayedSpinner, EmptyState, ErrorState, WarningBanner } from '../components/ui/StateViews';
@@ -60,7 +62,9 @@ export default function StrategyPage({
     useStrategyStore();
 
   const [mode, setMode] = useState<'list' | 'edit' | 'new'>('list');
-  const [activeSubTab, setActiveSubTab] = useState<'builder' | 'batch_scanner'>('builder');
+  const [activeSubTab, setActiveSubTab] = useState<'builder' | 'batch_scanner' | 'optimizer'>('builder');
+  // İlk açılıştan sonra DOM'da kalır: kurallara bakıp dönen, aralıkları yeniden girmesin.
+  const [optimizerOpened, setOptimizerOpened] = useState(false);
 
 
   // Evaluate form state — varsayılan olarak grafikte seçili sembolden başlar
@@ -488,6 +492,7 @@ export default function StrategyPage({
               key={evalRun.requestKey}
               result={evalRun.result}
               stale={isResultStale}
+              onExpand={() => setEvalPanelHeight((h) => Math.max(h, Math.round(window.innerHeight * 0.65)))}
               onNavigateToChart={handleNavigateToChart}
             />
           </>
@@ -588,6 +593,7 @@ export default function StrategyPage({
                   {([
                     ['builder', 'Kurallar & test', Layers],
                     ['batch_scanner', 'Toplu tarama', BarChart3],
+                    ['optimizer', 'Optimizasyon', SlidersHorizontal],
                   ] as const).map(([id, label, Icon]) => {
                     const isActive = activeSubTab === id;
                     return (
@@ -595,7 +601,10 @@ export default function StrategyPage({
                         key={id}
                         role="tab"
                         aria-selected={isActive}
-                        onClick={() => setActiveSubTab(id)}
+                        onClick={() => {
+                          setActiveSubTab(id);
+                          if (id === 'optimizer') setOptimizerOpened(true);
+                        }}
                         className={`-mb-px flex items-center gap-2 border-b-2 py-2.5 text-sm transition-colors ease-out ${
                           isActive
                             ? 'border-accent-400 text-content-strong'
@@ -630,6 +639,17 @@ export default function StrategyPage({
                       }}
                     />
                   </div>
+
+                  {optimizerOpened && (
+                    <div className={activeSubTab === 'optimizer' ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'hidden'}>
+                      <OptimizerTab
+                        key={activeStrategy.id}
+                        strategy={activeStrategy}
+                        defaults={{ symbol: evalSymbol, provider: evalProvider, timeframe: evalTimeframe }}
+                        onApplied={handleSaved}
+                      />
+                    </div>
+                  )}
 
                   {/* Builder */}
                   <div

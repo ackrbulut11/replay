@@ -211,8 +211,12 @@ TradingResearchPlatform/
 │   │   ├── reports/
 │   │   │   └── performance_report.py
 │   │   │
-│   │   ├── optimizer/                 # STUB
-│   │   │   └── parameter_search.py
+│   │   ├── optimizer/                 # Faz 5: parametre taraması ve sağlamlık testleri
+│   │   │   ├── tunables.py           # Stratejideki ayarlanabilir sayıları bulur / uygular
+│   │   │   ├── parameter_search.py   # Izgara taraması: seçim eğitim diliminde, doğrulama testte
+│   │   │   ├── walk_forward.py       # Kayan pencerede seç → sonraki dilimde uygula
+│   │   │   ├── monte_carlo.py        # İşlem sırası/bileşimi değişseydi: düşüş ve getiri dağılımı
+│   │   │   └── jobs.py               # Arka plan işleri (bellekte): ilerleme, iptal, sahiplik
 │   │   │
 │   │   ├── alerts/
 │   │   │   ├── telegram.py

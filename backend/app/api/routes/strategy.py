@@ -294,20 +294,14 @@ def delete_strategy(
     return {"message": "Strateji silindi", "strategy_id": strategy_id}
 
 
-@router.post("/{strategy_id}/evaluate")
-def evaluate_strategy(
-    request: EvaluateRequest,
-    strategy: dict = Depends(get_owned_strategy),
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """
-    Stratejiyi verilen sembol/timeframe üzerinde çalıştırır (yalnızca sahibi).
+def load_evaluation_data(
+    request: EvaluateRequest, strategy: dict
+) -> tuple[pd.DataFrame, dict[str, pd.DataFrame], List[Dict[str, Any]]]:
+    """Testin ana serisi, üst zaman dilimleri ve kapsama uyarıları.
 
-    Sinyalleri döndürür (BUY/SELL noktaları).
+    Tekli test ile optimizasyon aynı yoldan yükler: ikisi aynı istekte farklı
+    mumlar görseydi sonuçları kıyaslanamazdı. Hatalar HTTP hatasına çevrilir.
     """
-    _evaluate_rate_limiter.check(current_user.id)
-
     # Tarih aralığını hazırla
     if request.end:
         try:
@@ -407,6 +401,24 @@ def evaluate_strategy(
 
     if limit_bars > 0 and len(df) > limit_bars:
         df = df.tail(limit_bars).reset_index(drop=True)
+    return df, multi_tf_data, warnings
+
+
+@router.post("/{strategy_id}/evaluate")
+def evaluate_strategy(
+    request: EvaluateRequest,
+    strategy: dict = Depends(get_owned_strategy),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Stratejiyi verilen sembol/timeframe üzerinde çalıştırır (yalnızca sahibi).
+
+    Sinyalleri döndürür (BUY/SELL noktaları).
+    """
+    _evaluate_rate_limiter.check(current_user.id)
+
+    df, multi_tf_data, warnings = load_evaluation_data(request, strategy)
 
     # Aynı test aynı veriyle daha önce koşulduysa kayıtlı sonucu kullan
     # (bkz. engines/evaluation_cache.py). İz, veri YÜKLENDİKTEN sonra alınır:

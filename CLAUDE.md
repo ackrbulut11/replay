@@ -128,7 +128,7 @@ A position still open at the end of the range is **not** closed and **not** coun
 
 Adding an indicator = one pure function plus one entry in `INDICATOR_INFO` in [registry.py](backend/app/indicators/registry.py) (`multi_output: True` returns a dict of named series). Adding an operator = one small function in [conditions.py](backend/app/rules/conditions.py). Both require a unit test.
 
-Adding a market = implement `IDataProvider` in `data/providers/` and register it in `DataLoader.providers`; nothing else should change.
+Adding a market = implement `IDataProvider` in `data/providers/` and register it in `DataLoader.providers`; nothing else should change. Providers must call `http.get` from [http.py](backend/app/data/providers/http.py), not `requests.get`: it keeps connections open between requests (a new Yahoo connection costs over a second).
 
 ### Lookahead bias is a hard constraint
 `shift(-1)` and any future-looking access are prohibited (RULES.md §19–23). Signals come from the closed bar; evaluation is bar-index bounded. `IndicatorRegistry.get_value()` returns NaN for `bar_index < period` (warmup). `RuleEngine._get_warmup_period()` derives the start index from the largest indicator period in the strategy.
@@ -185,12 +185,20 @@ Charts use `lightweight-charts` only — do not write a custom candlestick rende
 Components must not `fetch` directly — every call goes through `src/services/*`, which attaches the bearer token via `apiRequest`. This is not stylistic: `/api/market/*` requires auth, so a direct `fetch` gets a 401.
 
 ### Implementation status — many files are 0–3 line placeholders
-Phases 1–4 are built; 5–6 have not started. Verify a module is real before wiring to it:
+Phases 1–5 are built; 6 has not started. Verify a module is real before wiring to it:
 - **Implemented:** market data + symbols, indicators, rules/evaluator/engine, strategy engine + routes, scanner engine, alerts, auth, admin, analytics, journal + reports, `engines/replay_engine.py`; frontend chart, strategy builder/list/condition editor, batch scanner, watchlist, alerts, replay controls + trade panel, journal page, admin page, landing page.
-- **Stubs (backend only, phase 5–6 placeholders):** `engines/backtest_engine.py`, `optimizer/`, `ai/`, `api/websocket.py`, routes `replay|scanner|backtest`, `alerts/{notification,telegram}.py`.
+- **Stubs (backend only):** `engines/backtest_engine.py`, `ai/`, `api/websocket.py`, routes `replay|scanner|backtest`, `alerts/{notification,telegram}.py`.
 - The frontend placeholder files were **deleted** — they were empty, imported by nothing, and their real implementations already lived elsewhere (`Indicators.ts` vs `utils/indicators.ts`, `ChartManager.ts` vs `CandleChart.tsx`). Chart/replay/scanner are tabs rendered inside `App.tsx`, not separate page components.
 
-`main.py` mounts `auth`, `market`, `strategy`, `alerts`, `watchlist`, `chart_settings`, `journal`, `admin`, `analytics`, `waitlist` under `/api`. New routers must be added there explicitly.
+`main.py` mounts `auth`, `market`, `strategy`, `optimizer`, `patterns`, `alerts`, `watchlist`, `chart_settings`, `journal`, `admin`, `analytics`, `waitlist` under `/api`. New routers must be added there explicitly.
+
+### Optimizer (`backend/app/optimizer/`, `/api/optimizer/*`)
+- **Selection uses training data only.** `parameter_search` splits the range in time; ranking comes from the first part, and `evaluate_slice` truncates the frame (and higher-timeframe frames) so test bars never reach the engine. The test columns are verification and must never influence ordering (`test_ranking_comes_from_training_only`). `walk_forward` repeats this over contiguous test segments.
+- All combinations share **one** warmup (`max_warmup`), otherwise short periods would be scored over a longer window.
+- A position still open at the end of a segment **is** closed at the last close here (`segment_trades`), unlike the single test. Otherwise settings that never exit losers would hide the loss and rank first.
+- `tunables.py` finds adjustable numbers: declared parameters, TP/SL, and literals inside the rule tree. The same indicator + period used in several places is one setting. Keys embed the current value (`indicator:EMA:20`), so they go stale when the strategy changes; `apply_values` then raises instead of ignoring them.
+- `jobs.py` keeps jobs in memory: one active job per user, one computing at a time, 30 min TTL. A restart loses them.
+- Limits (3 settings, 400 combinations, 1600 walk-forward evaluations) are mirrored as constants in `OptimizerTab.tsx`; change both.
 
 ### Manual vs automatic comparison
 `POST /api/journal/sessions/{id}/compare` runs a strategy over the *same window* as a manual replay session and returns both performance reports plus per-metric deltas ([comparison.py](backend/app/engines/comparison.py)). The comparison is only meaningful because both sides share one report function, one starting balance, and one execution convention (`bar_delay`, TP/SL not delayed, commission/slippage) — change any of those on one side only and the delta stops measuring the strategy.

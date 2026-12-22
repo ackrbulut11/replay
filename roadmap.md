@@ -66,13 +66,11 @@ UI (React)
 - ⬜ Ayrı "Scanner" sekmesi: menüde var ama yer tutucu ekran gösteriyor; tarama bugün
   Strateji Motoru içinden yapılıyor.
 
-## Faz 4 — Manuel Backtest ⚠️
-Çekirdeği çalışıyor ve kullanılabilir; eksik olan tek madde işlemin "neden"ini yazmak.
+## Faz 4 — Manuel Backtest ✅
 - ✅ Replay sırasında işlem açma, stop/take-profit belirleme
 - ✅ Trade Journal: işlem listesi, oturum bazlı kayıt
 - ✅ Performans Raporu: Win Rate, Loss Rate, Profit Factor, Sharpe, Drawdown, Net Profit
-- ⬜ **İşleme not / sebep yazma** — manuel backtest'in öğreten kısmı bu, şu an
-  hiçbir yere yazılmıyor
+- ✅ İşleme not / sebep yazma: Trade Journal'da işlem düzenleme penceresi (`reason`, `notes`)
 
 ## Faz 4.5 — Hesap Modeli ✅
 - Komisyon + slipaj (`engines/execution.py`), iki motorda da ortak
@@ -214,11 +212,13 @@ denetimde bulunan hatalar sırayla kapatıldı. Buraya yazılmasının sebebi: b
 - **Playwright kuruldu**: gösterge uyum testi + arayüz duman testleri.
 - 22 ölü placeholder dosya silindi.
 
-## Faz 5 — Gelişmiş Analiz ⬜
-`optimizer/parameter_search.py` ve `engines/backtest_engine.py` birer satırlık iskelet.
-- Parameter Optimizer: parametre aralıklarının tüm kombinasyonlarını tarama
-- Walk Forward Test: overfitting analizi
-- Monte Carlo: risk analizi
+## Faz 5 — Gelişmiş Analiz ✅
+Kod `backend/app/optimizer/` altında, arayüzü Strateji Motoru → Optimizasyon sekmesinde.
+- ✅ Parameter Optimizer: en çok üç ayar, 400 kombinasyon. Seçim yalnızca verinin ilk
+  %70'inde yapılır, son %30 sadece doğrulamadır. Kurala gömülü sayılar da
+  (ör. "EMA 200") parametreye çevrilmeden taranabilir.
+- ✅ Walk Forward Test: 3–8 dönem, ayar her dönem geçmişten yeniden seçilir
+- ✅ Monte Carlo: tekli test sonucundaki "Bakiye eğrisi" görünümünde
 - ✅ Portfolio Test: çoklu sembol eşzamanlı test — Faz 4.7'de sermaye paylaştırmalı
   portföy sonucu olarak geldi (`portfolio_from_batch`)
 
@@ -246,10 +246,7 @@ Yukarıda ⬜ ile işaretlenenlerin tek listesi. Sıra bir öneridir, karar sizi
 3. ~~Pattern Search~~ → [Faz 3.5](#faz-35--örüntü-arama) kapsamındaki iki madde
    (kural eşleşmesi, mum formasyonları) **tamamlandı**. Ertelenen iki maddesi
    (grafik formasyonları, benzerlik arama) orada gerekçesiyle duruyor.
-4. **İşleme not / sebep yazma** (Faz 4'ten kalan) — manuel backtest'in "neden"i
-   şu an hiçbir yere yazılmıyor.
-5. **Faz 5** — optimizer, walk-forward, Monte Carlo.
-6. **Faz 6** — AI.
+4. **Faz 6** — AI.
 
 ## Sonraki Aşamalar (Backlog)
 - Screener, Heatmap, çoklu grafik görünümü, Strategy Compare

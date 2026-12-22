@@ -16,7 +16,7 @@ from app.core.security import RequestBodyLimitMiddleware, SecurityHeadersMiddlew
 from app.database import models  # noqa: F401  (model metadata'sının yüklenmesi için)
 from app.database.migrate import run_migrations
 from app.auth.router import router as auth_router
-from app.api.routes import alerts, market, strategy, admin, watchlist, analytics, waitlist, chart_settings, journal, patterns
+from app.api.routes import alerts, market, strategy, admin, watchlist, analytics, waitlist, chart_settings, journal, optimizer, patterns
 
 logger = logging.getLogger(__name__)
 
@@ -241,6 +241,7 @@ app.add_middleware(
 app.include_router(auth_router, prefix="/api")
 app.include_router(market.router, prefix="/api")
 app.include_router(strategy.router, prefix="/api")
+app.include_router(optimizer.router, prefix="/api")
 app.include_router(patterns.router, prefix="/api")
 app.include_router(alerts.router, prefix="/api")
 app.include_router(watchlist.router, prefix="/api")

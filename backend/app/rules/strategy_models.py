@@ -10,7 +10,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 from enum import Enum
-from typing import Annotated, Any, Union, Optional, List, Dict
+from typing import Annotated, Any, Literal, Union, Optional, List, Dict
 
 from pydantic import BaseModel, Field
 
@@ -328,6 +328,41 @@ class EvaluateRequest(BaseModel):
         ),
     )
 
+
+
+class TunableRange(BaseModel):
+    """Taranacak bir ayarın aralığı (iki uç dahil)."""
+
+    min: float
+    max: float
+    step: float
+
+
+class OptimizeRequest(EvaluateRequest):
+    """Parametre taraması / yürüyen pencere isteği. Veri alanları tekli testle ortaktır."""
+
+    # Tavan tekli testle aynı; "tüm veri" (0) kombinasyon sayısıyla çarpılınca
+    # dakikalar sürerdi, bu yüzden burada seçilemez.
+    limit_bars: int = Field(5000, ge=300, le=10000)
+    method: Literal["search", "walk_forward"] = "search"
+    ranges: Dict[str, TunableRange] = Field(..., min_length=1, max_length=8)
+    objective: Literal["return_dd", "return", "sharpe"] = "return_dd"
+    min_trades: int = Field(10, ge=1, le=1000, description="Bundan az işlem açan ayar sıralanmaz")
+    train_ratio: float = Field(0.7, ge=0.5, le=0.9)
+    folds: int = Field(5, ge=3, le=8)
+
+
+class ApplyTunablesRequest(BaseModel):
+    """Seçilen ayarları stratejiye yazma isteği."""
+
+    values: Dict[str, float] = Field(..., min_length=1, max_length=8)
+    as_copy: bool = Field(True, description="True: yeni strateji oluştur, False: mevcut stratejiyi güncelle")
+
+
+class MonteCarloRequest(BaseModel):
+    """Başlangıç bakiyesi + her işlemden sonraki bakiye (raporun `equity_curve` alanı)."""
+
+    balances: List[float] = Field(..., min_length=2, max_length=5001)
 
 
 class SignalResult(BaseModel):

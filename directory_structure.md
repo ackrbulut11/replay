@@ -140,6 +140,7 @@ TradingResearchPlatform/
 │   │   │   │   ├── watchlist.py
 │   │   │   │   ├── admin.py
 │   │   │   │   ├── analytics.py
+│   │   │   │   ├── optimizer.py       # Parametre taraması, yürüyen pencere, Monte Carlo (Faz 5)
 │   │   │   │   ├── patterns.py        # Örüntü arama (Faz 3.5)
 │   │   │   │   ├── replay.py          # STUB
 │   │   │   │   ├── scanner.py         # STUB
@@ -233,6 +234,9 @@ TradingResearchPlatform/
 │       ├── test_rules.py
 │       ├── test_strategy_api.py
 │       ├── test_alerts.py
+│       ├── test_optimizer_search.py   # Ayar bulma, ızgara, eğitim/test ayrımı
+│       ├── test_optimizer_robustness.py # Yürüyen pencere, Monte Carlo
+│       ├── test_optimizer_api.py      # Uçlar, iş kaydı, sahiplik
 │       ├── test_candle_patterns.py
 │       ├── test_pattern_engine.py
 │       ├── test_auth_api.py

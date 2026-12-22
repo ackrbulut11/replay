@@ -68,6 +68,28 @@ class TestScanCancel(unittest.TestCase):
         strategy_routes._scanner.finish_scan(self.db, self.scan["scan_id"])
         self.assertEqual(self.client.post(self.url("cancel")).json()["status"], "done")
 
+    def test_fast_scan_merges_writes_but_loses_nothing(self):
+        """Saniyede onlarca sembol geçerken her sembolde bütün liste yeniden yazılmaz."""
+        symbols = [f"S{i}" for i in range(25)]
+        real_write = strategy_routes._scanner.write_scan_progress
+        with mock.patch.object(
+            strategy_routes._engine, "evaluate_symbol",
+            side_effect=lambda **kw: {"symbol": kw["symbol"], "total_trades": 1, "error": None},
+        ), mock.patch.object(strategy_routes, "SCAN_WRITE_INTERVAL_SECONDS", 60), mock.patch.object(
+            strategy_routes._scanner, "write_scan_progress", side_effect=real_write
+        ) as write:
+            strategy_routes._run_batch_scan_job(
+                scan_id=self.scan["scan_id"], strategy=self.strategy, symbols=symbols,
+                provider="binance", timeframe="1d", start_dt=datetime(2024, 1, 1), end_dt=datetime(2024, 6, 1),
+                limit_bars=100, param_overrides=None, allow_short=None, starting_balance=10000.0,
+                sizing=None, max_concurrent_positions=5,
+            )
+        self.assertEqual(write.call_count, 2)  # ilk sembol + kapanış
+        status = self.client.get(self.url("status")).json()
+        self.assertEqual(status["status"], "done")
+        self.assertEqual(status["scanned_count"], 25)
+        self.assertEqual([r["symbol"] for r in status["results"]], symbols)
+
     def test_other_user_gets_404(self):
         app.dependency_overrides[get_current_user] = lambda: self.other
         r = self.client.post(self.url("cancel"))

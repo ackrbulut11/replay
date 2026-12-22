@@ -190,15 +190,20 @@ class ScannerEngine:
         db.refresh(row)
         return self._row_to_item(row)
 
-    def append_scan_result(self, db: Session, scan_id: str, result: dict) -> None:
-        """Arka plandaki tarama tek bir sembolü bitirdiğinde sonucu kayda ekler."""
-        row = db.query(StrategyScan).filter(StrategyScan.id == scan_id).first()
-        if not row:
-            return
-        normalized = BatchEvaluateResultItem(**result).model_dump()
-        # JSON kolonunda değişikliğin algılanması için yeniden atama gerekir (in-place mutasyon yetmez).
-        row.results = [*(row.results or []), normalized]
-        row.scanned_count = len(row.results)
+    def write_scan_progress(self, db: Session, scan_id: str, results: list[dict]) -> None:
+        """Arka plandaki taramanın o ana kadarki TÜM sonuçlarını kayda yazar.
+
+        Satır önce okunmaz: sonuç listesinin sahibi taramayı yürüten iştir.
+        Eskiden her sembolde JSON kolonu veritabanından geri okunup bir öğe
+        eklenerek baştan yazılıyordu; trafik sembol sayısının karesiyle büyüyordu.
+        """
+        db.query(StrategyScan).filter(StrategyScan.id == scan_id).update(
+            {
+                StrategyScan.results: self._normalize_results(results),
+                StrategyScan.scanned_count: len(results),
+            },
+            synchronize_session=False,
+        )
         db.commit()
 
     def finish_scan(self, db: Session, scan_id: str, portfolio: dict | None = None) -> None:

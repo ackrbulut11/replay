@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
@@ -48,9 +49,12 @@ from app.rules.strategy_models import (
     StrategyUpdateRequest,
 )
 
-MAX_LIMIT_BARS = 10000
-logger = logging.getLogger(__name__)
 # Strateji testinde (tekli/toplu) izin verilen azami mum sayısı.
+MAX_LIMIT_BARS = 10000
+# Toplu taramada ara sonuçların veritabanına yazılma aralığı. Arayüz durumu
+# birkaç saniyede bir soruyor; daha sık yazmak kimsenin görmediği bir iş.
+SCAN_WRITE_INTERVAL_SECONDS = 1.0
+logger = logging.getLogger(__name__)
 
 
 class ImportEvaluationsRequest(BaseModel):
@@ -625,6 +629,23 @@ def _run_batch_scan_job(
     ROUND_TIMEOUT_SECONDS = 30
 
     db = SessionLocal()
+    results: list[dict] = []
+    last_write: Optional[float] = None
+
+    def record(result: dict) -> None:
+        """Sonucu listeye ekler; kayda en çok SCAN_WRITE_INTERVAL_SECONDS'ta bir yazar.
+
+        İlk sembol hemen yazılır (kullanıcı taramanın yürüdüğünü görsün).
+        Yavaş taramada her sembol yine anında düşer; önbellekten saniyede
+        onlarca sembol geçen taramada ara yazımlar birleşir.
+        """
+        nonlocal last_write
+        results.append(result)
+        now = time.monotonic()
+        if last_write is None or now - last_write >= SCAN_WRITE_INTERVAL_SECONDS:
+            _scanner.write_scan_progress(db, scan_id=scan_id, results=results)
+            last_write = now
+
     if not _provider_job_slots.acquire(blocking=False):
         _scanner.fail_scan(
             db,
@@ -640,7 +661,6 @@ def _run_batch_scan_job(
     # toplamda daha güvenilir ve sonuçlar zaten bitiği anda aşağıya düşüyor.
     executor = ThreadPoolExecutor(max_workers=1)
     try:
-        raw_results: list[dict] = []
         for index, sym in enumerate(symbols):
             if _scanner.is_cancelled(db, scan_id):
                 break
@@ -668,14 +688,10 @@ def _run_batch_scan_job(
                 future.add_done_callback(lambda _future: _provider_job_slots.release())
                 remaining = symbols[index:]
                 for remaining_symbol in remaining:
-                    _scanner.append_scan_result(
-                        db,
-                        scan_id=scan_id,
-                        result={
-                            "symbol": remaining_symbol,
-                            "error": "Zaman aşımı: veri sağlayıcıdan yanıt alınamadı",
-                        },
-                    )
+                    record({
+                        "symbol": remaining_symbol,
+                        "error": "Zaman aşımı: veri sağlayıcıdan yanıt alınamadı",
+                    })
                 break
 
             try:
@@ -683,8 +699,10 @@ def _run_batch_scan_job(
             except Exception:
                 logger.exception("Toplu taramada sembol değerlendirilemedi: %s", sym)
                 result = {"symbol": sym, "error": "Sembol değerlendirilemedi"}
-            raw_results.append(result)
-            _scanner.append_scan_result(db, scan_id=scan_id, result=result)
+            record(result)
+
+        # Aralığa takılıp yazılmamış son sonuçlar.
+        _scanner.write_scan_progress(db, scan_id=scan_id, results=results)
 
         # Sermaye paylastirmali portfoy sonucu. Tekli sonuclarin toplami
         # DEGILDIR: o pozisyonlar ayni parayi paylasir ve bir kismina hic
@@ -692,7 +710,7 @@ def _run_batch_scan_job(
         portfolio = None
         try:
             portfolio = portfolio_from_batch(
-                raw_results,
+                results,
                 starting_balance=starting_balance,
                 sizing=PositionSizing.from_dict(sizing),
                 max_concurrent_positions=max_concurrent_positions,

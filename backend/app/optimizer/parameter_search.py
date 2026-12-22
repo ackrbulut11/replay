@@ -225,14 +225,15 @@ def _neighbour_score(best: dict, rows: Sequence[dict], axes: Mapping[str, Sequen
 
 def _verdict(best: dict, train_bars: int, test_bars: int) -> str:
     """Seçilen kombinasyon görmediği veride ayakta kaldı mı?"""
-    test = best["test"]
+    train, test = best["train"], best["test"]
+    # Seçildiği dönemde bile kâr etmeyen ayarın testteki kârı şanstır.
+    if train["return_pct"] <= 0:
+        return "unprofitable"
     if test["trades"] == 0:
         return "no_trades"
     if test["return_pct"] <= 0:
         return "failed"
-    train_rate = best["train"]["return_pct"] / train_bars
-    # Eğitim zaten zarardaysa "koruma oranı" anlamsız: test tek başına kârlı.
-    if train_rate > 0 and test["return_pct"] / test_bars < train_rate * 0.5:
+    if test["return_pct"] / test_bars < train["return_pct"] / train_bars * 0.5:
         return "weakened"
     return "held"
 

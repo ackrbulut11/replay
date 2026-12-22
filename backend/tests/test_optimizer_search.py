@@ -11,6 +11,7 @@ import pandas as pd
 from app.optimizer.parameter_search import (
     MAX_COMBINATIONS,
     SearchContext,
+    _verdict,
     build_grid,
     combinations,
     evaluate_slice,
@@ -21,6 +22,8 @@ from app.optimizer.parameter_search import (
 from app.optimizer.tunables import apply_values, list_tunables
 from app.rules.templates import list_templates
 from app.rules.validation import validate_strategy
+
+VERDICTS = {"held", "weakened", "failed", "no_trades", "unprofitable"}
 
 
 def _ind(name: str, period, **extra) -> dict:
@@ -173,7 +176,18 @@ class TestSearch(unittest.TestCase):
         scores = [r["score"] for r in result["top"]]
         self.assertEqual(scores, sorted(scores, reverse=True))
         self.assertLess(result["train_period"][1], result["test_period"][0])
-        self.assertIn(result["verdict"], {"held", "weakened", "failed", "no_trades"})
+        self.assertIn(result["verdict"], VERDICTS)
+
+    def test_verdict(self):
+        def verdict(train: float, test: float, trades: int = 12) -> str:
+            row = {"train": {"return_pct": train}, "test": {"return_pct": test, "trades": trades}}
+            return _verdict(row, train_bars=700, test_bars=300)
+
+        self.assertEqual(verdict(70, 30), "held")
+        self.assertEqual(verdict(70, 10), "weakened")
+        self.assertEqual(verdict(70, -1), "failed")
+        self.assertEqual(verdict(70, 0, trades=0), "no_trades")
+        self.assertEqual(verdict(-5, 20), "unprofitable")
 
     def test_training_slice_never_sees_later_bars(self):
         """Üst zaman dilimi verisi de eğitim sonunda kesilir."""

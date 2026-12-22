@@ -71,7 +71,7 @@ export interface SearchResult {
   baseline: { train: OptimizeMetrics; test: OptimizeMetrics; score: number | null };
   /** En iyinin ızgaradaki komşularının ortalama puanı. */
   neighbour_score: number | null;
-  verdict: 'held' | 'weakened' | 'failed' | 'no_trades' | null;
+  verdict: 'held' | 'weakened' | 'failed' | 'no_trades' | 'unprofitable' | null;
   train_period: [string, string];
   test_period: [string, string];
   train_bars: number;

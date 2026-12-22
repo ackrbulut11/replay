@@ -72,6 +72,10 @@ TradingResearchPlatform/
 │   │   ├── strategy/
 │   │   │   ├── StrategyBuilder.tsx
 │   │   │   ├── EvaluationResultView.tsx  # Tekli test sonucu + çalışıyor görünümü
+│   │   │   ├── SeriesChart.tsx       # İşlem ekseninde tek çizgi + bant (bakiye eğrisi, yelpaze)
+│   │   │   ├── EquityPanel.tsx       # Bakiye eğrisi + Monte Carlo
+│   │   │   ├── OptimizerTab.tsx      # Optimizasyon formu, ilerleme (Faz 5)
+│   │   │   ├── OptimizerResults.tsx  # Tarama ve yürüyen pencere sonuçları
 │   │   │   ├── ConditionEditor.tsx
 │   │   │   ├── PatternSearchPanel.tsx # Koşulun geçmişteki eşleşmeleri (Faz 3.5)
 │   │   │   └── StrategyList.tsx
@@ -83,6 +87,7 @@ TradingResearchPlatform/
 │   │   │   ├── api.ts
 │   │   │   ├── strategyApi.ts
 │   │   │   ├── patternApi.ts
+│   │   │   ├── optimizerApi.ts
 │   │   │   ├── adminApi.ts
 │   │   │   ├── chartAnalytics.ts
 │   │   │   ├── journalApi.ts
@@ -95,6 +100,7 @@ TradingResearchPlatform/
 │   │   │   ├── strategyStore.ts
 │   │   │   ├── watchlistStore.ts
 │   │   │   ├── compareStore.ts       # Grafiğe eklenen kıyaslama sembolleri
+│   │   │   ├── optimizerStore.ts     # Süren optimizasyon işi ve sonucu
 │   │   │   ├── alertStore.ts
 │   │   │   ├── journalStore.ts
 │   │   │   └── chartSettingsStore.ts
@@ -105,6 +111,7 @@ TradingResearchPlatform/
 │   │   │   └── useDelayedFlag.ts      # yükleme göstergesini gecikmeli göster, en az bir süre tut
 │   │   │
 │   │   ├── types/
+│   │   │   ├── optimizer.ts          # Optimizasyon istek/sonuç tipleri
 │   │   │   └── async.ts              # Ortak UI durum modeli: AsyncState, BacktestRun, assertNever
 │   │   │
 │   │   └── utils/

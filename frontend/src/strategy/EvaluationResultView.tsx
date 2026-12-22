@@ -25,6 +25,7 @@ import {
   isFiniteNumber,
   signTone,
 } from '../utils/format';
+import EquityPanel from './EquityPanel';
 
 /** Tabloda bir seferde gösterilen sinyal sayısı; tamamı CSV'de. */
 const SIGNAL_PAGE_SIZE = 100;
@@ -65,11 +66,14 @@ interface Props {
   onNavigateToChart: () => void;
   /** Sonuç formdaki ayarlarla üretilmedi: soluk gösterilir. */
   stale?: boolean;
+  /** Bakiye eğrisi açıldı: panel onu gösterecek kadar yükselsin. */
+  onExpand?: () => void;
 }
 
 /** Yeni sonuçta sayfalamanın sıfırlanması için çağıran `key` verir. */
-export default function EvaluationResultView({ result, onNavigateToChart, stale }: Props) {
+export default function EvaluationResultView({ result, onNavigateToChart, stale, onExpand }: Props) {
   const [visibleSignals, setVisibleSignals] = useState(SIGNAL_PAGE_SIZE);
+  const [view, setView] = useState<'signals' | 'equity'>('signals');
   const onShowMoreSignals = () => setVisibleSignals((n) => n + SIGNAL_PAGE_SIZE);
   const totalTrades = result.total_trades ?? 0;
   // 0 işlemde kazanma oranı TANIMSIZ, %0 değil.
@@ -77,12 +81,17 @@ export default function EvaluationResultView({ result, onNavigateToChart, stale 
   const pnl = result.total_pnl_percent;
   const signals = Array.isArray(result.signals) ? result.signals : [];
   const shown = Math.min(visibleSignals, signals.length);
+  // Eski kayıtlarda bakiye eğrisi olmayabilir; tek noktalı eğri (0 işlem) çizilmez.
+  const balances = result.performance?.equity_curve ?? [];
+  const hasCurve = balances.length > 1;
 
   return (
     <div
       data-testid="eval-result"
       data-stale={stale ? 'true' : undefined}
-      className={`flex-1 min-h-0 flex flex-col overflow-hidden transition-opacity ${stale ? 'opacity-60' : ''}`}
+      className={`custom-scrollbar flex-1 min-h-0 flex flex-col transition-opacity ${
+        view === 'equity' ? 'overflow-y-auto overflow-x-hidden' : 'overflow-hidden'
+      } ${stale ? 'opacity-60' : ''}`}
     >
       {/* Özet metrikler.
           Önceden dokuz ayrı kart vardı (5 + 4); her biri bir etiket ve bir
@@ -181,8 +190,30 @@ export default function EvaluationResultView({ result, onNavigateToChart, stale 
       </div>
 
       {signals.length > 0 && (
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <span className="text-2xs text-content-faint">{formatCount(signals.length, 'sinyal')}</span>
+        <div className="mb-2 flex flex-shrink-0 items-center justify-between gap-2">
+          <div className="flex items-center gap-1 text-xs">
+            {(
+              [
+                ['signals', formatCount(signals.length, 'sinyal')],
+                ...(hasCurve ? [['equity', 'Bakiye eğrisi'] as const] : []),
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={view === id}
+                onClick={() => {
+                  setView(id);
+                  if (id === 'equity') onExpand?.();
+                }}
+                className={`rounded-md px-2 py-1 transition-colors ease-out ${
+                  view === id ? 'bg-surface-raised text-content-strong' : 'text-content-muted hover:text-content'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <button
             onClick={() => exportSignalsCsv(result)}
             className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-content-muted transition-colors ease-out hover:bg-surface-hover hover:text-content"
@@ -194,10 +225,16 @@ export default function EvaluationResultView({ result, onNavigateToChart, stale 
         </div>
       )}
 
+      {hasCurve && view === 'equity' && (
+        <div className="flex-shrink-0 pb-2">
+          <EquityPanel balances={balances} />
+        </div>
+      )}
+
       {/* Sinyal tablosu. Sayısal sütunlar sağa dayalı; dar ekranda tablo
           kendi kabında yatay kayar. Binlerce sinyal DOM'a basılmaz: ilk
           sayfa gösterilir, "daha fazla" ile artar, tamamı CSV'de. */}
-      {signals.length > 0 && (
+      {signals.length > 0 && view === 'signals' && (
         <div className="custom-scrollbar min-h-0 flex-1 overflow-auto rounded-lg border border-line">
           <table className="w-full min-w-[560px] text-xs">
             <thead className="sticky top-0 z-10 bg-surface-raised">

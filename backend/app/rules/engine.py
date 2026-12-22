@@ -600,6 +600,8 @@ class RuleEngine:
         """
         if column is None:
             return None
+        if df[column].dtype == np.float64:
+            return df[column].tolist()  # zaten Python float'ı verir
         return [float(v) for v in df[column].tolist()]
 
     @staticmethod

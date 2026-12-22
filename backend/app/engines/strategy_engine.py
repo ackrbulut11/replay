@@ -240,7 +240,11 @@ class StrategyEngine:
         if "timestamp" not in df.columns or df.empty:
             return None, None
 
-        stamps = pd.to_datetime(df["timestamp"])
+        # Sütun zaten tarihse çevirmeye çalışma: `to_datetime` önce tekrar eden
+        # değer arıyor ve 10 bin barda değerlendirmenin dörtte birini harcıyordu.
+        stamps = df["timestamp"]
+        if not pd.api.types.is_datetime64_any_dtype(stamps):
+            stamps = pd.to_datetime(stamps)
 
         start_index = 0
         if eval_start is not None:

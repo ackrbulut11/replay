@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
 import pandas as pd
 from datetime import datetime
+from . import http
 from .base import IDataProvider, SymbolNotFoundError
 
 logger = logging.getLogger(__name__)
@@ -51,7 +52,7 @@ def _probe_one(url: str) -> tuple[str, float] | None:
     """Tek yansıyı yoklar; çalışıyorsa (url, süre) döndürür."""
     started = time.time()
     try:
-        response = requests.get(
+        response = http.get(
             url, params=_PROBE_PARAMS, headers=REQUEST_HEADERS, timeout=_PROBE_TIMEOUT
         )
     except Exception:
@@ -74,7 +75,12 @@ def _probe_fastest_endpoint() -> str:
     başarısızlıkta tüm listeyi tek tek deniyor, burada hata fırlatmak gereksiz
     bir kırılganlık olurdu.
     """
-    with ThreadPoolExecutor(max_workers=len(KLINE_ENDPOINTS)) as pool:
+    # `with` KULLANILMAZ: bloktan çıkış `shutdown(wait=True)` demektir, yani erken
+    # `return` bile en yavaş yansıyı (yanıt vermiyorsa 5 sn zaman aşımını) beklerdi.
+    pool = ThreadPoolExecutor(
+        max_workers=len(KLINE_ENDPOINTS), thread_name_prefix="binance-probe"
+    )
+    try:
         futures = [pool.submit(_probe_one, url) for url in KLINE_ENDPOINTS]
         for future in as_completed(futures):
             result = future.result()
@@ -83,6 +89,8 @@ def _probe_fastest_endpoint() -> str:
             url, elapsed = result
             logger.info("Binance yansisi secildi: %s (%.2fs)", url, elapsed)
             return url
+    finally:
+        pool.shutdown(wait=False)
 
     return KLINE_ENDPOINTS[0]
 
@@ -147,28 +155,13 @@ PAGE_RETRIES = 3
 # yepyeni iş parçacıkları demekti; thread-local oturumlar da onlarla birlikte
 # sıfırlandığı için her sayfa dalgası TLS el sıkışmasını baştan ödüyordu
 # (ölçümde 18 sayfalık 15dk indirmesi 3,7 s — paralelliğin kazandırdığının bir
-# kısmını geri veriyordu). Havuz süreç ömrü boyunca yaşayınca iş parçacıkları ve
-# onların bağlantıları istekler arasında sıcak kalır.
-#
-# Havuzun ikinci işlevi sağlayıcıya inen eşzamanlı istek sayısını süreç genelinde
-# sınırlamak: aynı anda üç grafik yüklense de Binance'e MAX_PAGE_WORKERS'tan
-# fazla istek gitmez.
+# kısmını geri veriyordu). Bağlantılar artık iş parçacığına bağlı değil (bkz.
+# `providers/http.py`); havuzun bugünkü asıl işlevi sağlayıcıya inen eşzamanlı
+# istek sayısını süreç genelinde sınırlamak: aynı anda üç grafik yüklense de
+# Binance'e MAX_PAGE_WORKERS'tan fazla istek gitmez.
 _page_pool = ThreadPoolExecutor(
     max_workers=MAX_PAGE_WORKERS, thread_name_prefix="binance-page"
 )
-
-# İş parçacığı başına bir `requests.Session`: sayfalar arasında TCP/TLS
-# bağlantısını yeniden kullanır. `Session` iş parçacığı güvenli olmadığı için
-# paylaşılmaz, thread-local tutulur.
-_sessions = threading.local()
-
-
-def _thread_session() -> requests.Session:
-    session = getattr(_sessions, "session", None)
-    if session is None:
-        session = requests.Session()
-        _sessions.session = session
-    return session
 
 
 def _is_invalid_symbol(response: requests.Response) -> bool:
@@ -255,7 +248,7 @@ class BinanceProvider(IDataProvider):
             if cursor <= start_at:
                 break
             try:
-                res = requests.get(
+                res = http.get(
                     "https://api.kucoin.com/api/v1/market/candles",
                     params={
                         "symbol": s,
@@ -311,10 +304,9 @@ class BinanceProvider(IDataProvider):
         listelenmesinden önceki tarihler), `None` ise "ulaşılamadı" demektir ve
         yalnızca ikincisi KuCoin yedeğini tetiklemelidir.
         """
-        session = _thread_session()
         for url in get_ordered_endpoints():
             try:
-                response = session.get(
+                response = http.get(
                     url, params=params, headers=REQUEST_HEADERS, timeout=15
                 )
             except Exception:

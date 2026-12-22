@@ -158,6 +158,7 @@ TradingResearchPlatform/
 │   │   ├── data/
 │   │   │   ├── providers/
 │   │   │   │   ├── base.py
+│   │   │   │   ├── http.py           # Sağlayıcıların ortak HTTP GET'i (kalıcı bağlantı havuzu)
 │   │   │   │   ├── binance.py
 │   │   │   │   ├── bist.py
 │   │   │   │   ├── nasdaq.py

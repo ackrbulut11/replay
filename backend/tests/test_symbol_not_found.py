@@ -31,7 +31,7 @@ class TestBinanceInvalidSymbol(unittest.TestCase):
         session = mock.Mock()
         session.get.return_value = _Resp(400, {"code": -1121, "msg": "Invalid symbol."})
         provider = binance_mod.BinanceProvider()
-        with mock.patch.object(binance_mod, "_thread_session", return_value=session), \
+        with mock.patch.object(binance_mod.http, "get", session.get), \
                 mock.patch.object(binance_mod, "get_ordered_endpoints", return_value=["https://a", "https://b"]), \
                 mock.patch.object(provider, "_fetch_kucoin_fallback") as kucoin:
             with self.assertRaises(SymbolNotFoundError):
@@ -44,7 +44,7 @@ class TestBinanceInvalidSymbol(unittest.TestCase):
         session = mock.Mock()
         session.get.return_value = _Resp(400, {"code": -1100, "msg": "Illegal characters"})
         provider = binance_mod.BinanceProvider()
-        with mock.patch.object(binance_mod, "_thread_session", return_value=session), \
+        with mock.patch.object(binance_mod.http, "get", session.get), \
                 mock.patch.object(binance_mod, "get_ordered_endpoints", return_value=["https://a"]):
             self.assertIsNone(provider._fetch_page({"symbol": "X"}))
 

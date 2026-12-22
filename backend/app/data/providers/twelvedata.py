@@ -25,9 +25,9 @@ import time
 from datetime import datetime
 
 import pandas as pd
-import requests
 
 from ...core.config import settings
+from . import http
 
 logger = logging.getLogger(__name__)
 
@@ -221,7 +221,7 @@ def fetch_ohlcv(
         wait_budget -= waited
 
         try:
-            resp = requests.get(
+            resp = http.get(
                 BASE_URL,
                 params={
                     "symbol": sym,

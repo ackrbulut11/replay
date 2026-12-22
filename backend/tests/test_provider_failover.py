@@ -10,7 +10,7 @@ Twelve Data zaten entegre ve o ana kadar YALNIZCA Yahoo'nun intraday derinlik
 sinirinin gerisini dolduruyordu. Yahoo tumden dustugunde de devreye girmesi,
 mevcut ve onayli bir bagimlilikla kazanilan bir dayaniklilik.
 
-Testler aga cikmaz: hem `requests.get` hem Twelve Data taklit edilir.
+Testler aga cikmaz: hem `http.get` hem Twelve Data taklit edilir.
 """
 
 from __future__ import annotations
@@ -66,7 +66,7 @@ class FailoverTestCase(unittest.TestCase):
 
 class TestYahooDown(FailoverTestCase):
     def test_429_da_twelve_data_devreye_girer(self):
-        with patch("app.data.providers.nasdaq.requests.get", return_value=_Response(429)), \
+        with patch("app.data.providers.nasdaq.http.get", return_value=_Response(429)), \
              patch.object(twelvedata, "is_configured", return_value=True), \
              patch.object(twelvedata, "fetch_ohlcv", return_value=_frame()) as td:
             df = self._fetch()
@@ -75,14 +75,14 @@ class TestYahooDown(FailoverTestCase):
         td.assert_called_once()
 
     def test_403_da_twelve_data_devreye_girer(self):
-        with patch("app.data.providers.nasdaq.requests.get", return_value=_Response(403)), \
+        with patch("app.data.providers.nasdaq.http.get", return_value=_Response(403)), \
              patch.object(twelvedata, "is_configured", return_value=True), \
              patch.object(twelvedata, "fetch_ohlcv", return_value=_frame()):
             df = self._fetch()
         self.assertFalse(df.empty)
 
     def test_ag_hatasinda_da_devreye_girer(self):
-        with patch("app.data.providers.nasdaq.requests.get",
+        with patch("app.data.providers.nasdaq.http.get",
                    side_effect=requests.exceptions.ConnectionError("baglanti yok")), \
              patch.object(twelvedata, "is_configured", return_value=True), \
              patch.object(twelvedata, "fetch_ohlcv", return_value=_frame()):
@@ -91,7 +91,7 @@ class TestYahooDown(FailoverTestCase):
 
     def test_404_yedege_dusmez(self):
         # Sembol yok: kullanici hatasi, ikincil kaynak da bulamaz.
-        with patch("app.data.providers.nasdaq.requests.get", return_value=_Response(404)), \
+        with patch("app.data.providers.nasdaq.http.get", return_value=_Response(404)), \
              patch.object(twelvedata, "is_configured", return_value=True), \
              patch.object(twelvedata, "fetch_ohlcv", return_value=_frame()) as td:
             with self.assertRaises(RuntimeError) as ctx:
@@ -100,7 +100,7 @@ class TestYahooDown(FailoverTestCase):
         td.assert_not_called()
 
     def test_yedek_yapilandirilmamissa_ozgun_hata_yukselir(self):
-        with patch("app.data.providers.nasdaq.requests.get", return_value=_Response(429)), \
+        with patch("app.data.providers.nasdaq.http.get", return_value=_Response(429)), \
              patch.object(twelvedata, "is_configured", return_value=False):
             with self.assertRaises(RuntimeError) as ctx:
                 self._fetch()
@@ -108,7 +108,7 @@ class TestYahooDown(FailoverTestCase):
         self.assertIn("429", str(ctx.exception))
 
     def test_yedek_de_bos_donerse_ozgun_hata_yukselir(self):
-        with patch("app.data.providers.nasdaq.requests.get", return_value=_Response(500)), \
+        with patch("app.data.providers.nasdaq.http.get", return_value=_Response(500)), \
              patch.object(twelvedata, "is_configured", return_value=True), \
              patch.object(twelvedata, "fetch_ohlcv", return_value=pd.DataFrame()):
             with self.assertRaises(RuntimeError) as ctx:
@@ -116,7 +116,7 @@ class TestYahooDown(FailoverTestCase):
         self.assertIn("500", str(ctx.exception))
 
     def test_yedek_de_patlarsa_ozgun_hata_yukselir(self):
-        with patch("app.data.providers.nasdaq.requests.get", return_value=_Response(500)), \
+        with patch("app.data.providers.nasdaq.http.get", return_value=_Response(500)), \
              patch.object(twelvedata, "is_configured", return_value=True), \
              patch.object(twelvedata, "fetch_ohlcv", side_effect=RuntimeError("kota doldu")):
             with self.assertRaises(RuntimeError) as ctx:
@@ -126,7 +126,7 @@ class TestYahooDown(FailoverTestCase):
     def test_replay_penceresi_yedege_dusmez(self):
         # allow_gap_fill=False: replay penceresi ikincil kaynaga gitmemeli
         # (saniyeler suren gecikme, bkz. IDataProvider docstring'i).
-        with patch("app.data.providers.nasdaq.requests.get", return_value=_Response(429)), \
+        with patch("app.data.providers.nasdaq.http.get", return_value=_Response(429)), \
              patch.object(twelvedata, "is_configured", return_value=True), \
              patch.object(twelvedata, "fetch_ohlcv", return_value=_frame()) as td:
             with self.assertRaises(RuntimeError):
@@ -139,7 +139,7 @@ class TestBistAyniYoluKullanir(FailoverTestCase):
 
     def test_bist_de_yedege_duser(self):
         provider = BistProvider()
-        with patch("app.data.providers.nasdaq.requests.get", return_value=_Response(429)), \
+        with patch("app.data.providers.nasdaq.http.get", return_value=_Response(429)), \
              patch.object(twelvedata, "is_configured", return_value=True), \
              patch.object(twelvedata, "fetch_ohlcv", return_value=_frame()) as td:
             df = provider.fetch_ohlcv("THYAO", "1d", self.start, self.end)

@@ -2,7 +2,7 @@ import requests
 import pandas as pd
 from datetime import datetime, timedelta
 from .base import IDataProvider, drop_partial_period_rows
-from . import twelvedata
+from . import http, twelvedata
 from app.utils.time import utc_now
 
 
@@ -75,7 +75,7 @@ class ForexProvider(IDataProvider):
             }
 
             try:
-                response = requests.get(url, params=params, headers=headers, timeout=15)
+                response = http.get(url, params=params, headers=headers, timeout=15)
                 response.raise_for_status()
                 res_data = response.json()
             except requests.exceptions.HTTPError as e:

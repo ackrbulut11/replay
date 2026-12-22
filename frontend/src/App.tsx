@@ -932,15 +932,17 @@ function MainApp() {
       {isLockedForGuest && activeTab !== 'admin' ? (
         <GuestLockedScreen feature={activeTab as LockedFeature} />
       ) : activeTab === 'admin' ? (
-        <ErrorBoundary fallbackTitle="Admin Paneli Hatası">
+        // `key` şart: üçü de ağaçta aynı yerde durduğu için React tek örneği
+        // yeniden kullanır ve bir sekmenin çökmesi diğerinde de hata gösterirdi.
+        <ErrorBoundary key="admin" fallbackTitle="Admin Paneli Hatası">
           <AdminPage />
         </ErrorBoundary>
       ) : activeTab === 'journal' ? (
-        <ErrorBoundary fallbackTitle="İşlem Günlüğü Hatası">
+        <ErrorBoundary key="journal" fallbackTitle="İşlem Günlüğü Hatası">
           <JournalPage />
         </ErrorBoundary>
       ) : activeTab === 'strategy' ? (
-        <ErrorBoundary fallbackTitle="Strateji Ekranı Hatası">
+        <ErrorBoundary key="strategy" fallbackTitle="Strateji Ekranı Hatası">
           <StrategyPage
             onSelectTab={handleSelectTab}
             setSymbol={setSymbol}

@@ -129,13 +129,22 @@ test('tarama başlar, ilerler, hükmü gösterir ve seçilen ayar kopyaya kayded
   expect(sent.apply).toEqual({ values: { 'indicator:EMA:20': 20 }, as_copy: true });
 });
 
+test('çöken bir sekmenin hatası strateji ekranına taşınmaz', async ({ page }) => {
+  await open(page, job('completed'));
+  await page.getByRole('button', { name: 'Trade Journal' }).click(); // günlük ucu bozuk yanıt döner
+  await expect(page.getByText('İşlem Günlüğü Hatası')).toBeVisible();
+  await page.getByRole('button', { name: 'Strateji Motoru' }).click();
+  await expect(page.getByRole('tab', { name: 'Optimizasyon' })).toBeVisible();
+});
+
 test('sekme değişse de süren tarama ve sonucu kaybolmaz', async ({ page }) => {
   await open(page, job('completed', { result: SEARCH_RESULT }));
   await openTab(page);
   await page.getByRole('checkbox', { name: /EMA periyodu/ }).check();
   await startButton(page).click();
   await expect(page.getByTestId('optimizer-progress')).toBeVisible();
-  await page.getByRole('button', { name: 'Trade Journal' }).click();
+  await page.getByRole('button', { name: 'Scanner' }).click();
+  await expect(page.getByText('Scanner henüz burada değil')).toBeVisible();
   await page.getByRole('button', { name: 'Strateji Motoru' }).click();
   await openTab(page);
   await expect(page.getByTestId('optimizer-result')).toBeVisible();
